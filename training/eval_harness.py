@@ -9,12 +9,12 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from pgstrl import (
+from shottrick import (
     OUTCOME_DRAW,
     OUTCOME_LOSS,
     OUTCOME_WIN,
     PRESETS,
-    PgstVecEnv,
+    ShotTrickVecEnv,
     StepBuffers,
 )
 from training.baselines import BASELINE_POLICIES, BatchPolicy
@@ -87,7 +87,7 @@ def evaluate_policy(
     actual_envs = min(num_envs, num_episodes)
     env_seed = (seed ^ EVAL_SEED_SALT) & ((1 << 64) - 1)
 
-    env = PgstVecEnv(
+    env = ShotTrickVecEnv(
         num_envs=actual_envs,
         seed=env_seed,
         preset=preset,
@@ -97,7 +97,7 @@ def evaluate_policy(
         num_threads=num_threads,
     )
     buf = StepBuffers.allocate(actual_envs)
-    # `PgstVecEnv.__init__` already initialized all slots at ep_counter = 0.
+    # `ShotTrickVecEnv.__init__` already initialized all slots at ep_counter = 0.
     buf.observe(env)
 
     # Optional lifecycle hooks for stateful / recurrent Phase 4 policies (Finding #5).

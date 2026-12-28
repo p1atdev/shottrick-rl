@@ -32,7 +32,7 @@ class StepBatchDict(TypedDict):
     ep_coins: NDArray[np.int32]
     ep_rounds: NDArray[np.uint16]
 
-class PgstVecEnv:
+class ShotTrickVecEnv:
     def __init__(
         self,
         num_envs: int,

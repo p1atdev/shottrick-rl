@@ -7,19 +7,19 @@ Carbon レビュー指摘（C1–C6, H1–H7, M1–M3, L1–L3）を全面反映
 ## 1. 全体アーキテクチャとパフォーマンス設計
 
 ```text
-pgstrl/
-├── Cargo.toml                 # Rust workspace (pgst-core, pgst-env, pgst-py)
-├── pyproject.toml             # maturin + uv Python package manifest
+shottrick-rl/
+├── Cargo.toml                 # Rust workspace (shottrick-core, shottrick-env, shottrick-py)
+├── pyproject.toml             # maturin + uv Python package manifest (`shottrick`)
 ├── specs/
 │   ├── rules.md               # ゲームルール厳密仕様書
 │   ├── rl_interface.md        # RL MDP・観測/行動空間・アーキテクチャ仕様
 │   └── default_config.toml    # パラメータ設定 & カリキュラムプリセット
 ├── crates/
-│   ├── pgst-core/             # 純粋Rustゲームエンジン (Copy state, inline Xoshiro256++, 0 alloc/step)
-│   ├── pgst-env/              # RL観測エンコーダ・厳密Action Mask・並列VecEnv
-│   └── pgst-py/               # PyO3 + numpy Pythonバインディング (GIL解放, final_obs対応)
+│   ├── shottrick-core/        # 純粋Rustゲームエンジン (Copy state, inline Xoshiro256++, 0 alloc/step)
+│   ├── shottrick-env/         # RL観測エンコーダ・厳密Action Mask・並列VecEnv
+│   └── shottrick-py/          # PyO3 + numpy Pythonバインディング (GIL解放, final_obs対応)
 ├── python/
-│   └── pgstrl/                # Gymnasium / PufferLib互換ラッパー, .pyi型スタブ, リプレイ可視化
+│   └── shottrick/             # Gymnasium / PufferLib互換ラッパー, .pyi型スタブ, リプレイ可視化
 ├── training/                  # Action-Masked PPO / Recurrent PPO / 評価ハーネス (PyTorch)
 └── tests/                     # ルール網羅テスト・不変条件ファズテスト・SPSベンチマーク
 ```

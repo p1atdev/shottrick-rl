@@ -1,17 +1,17 @@
-# pgstrl — Ultra-Fast Rust RL Environment & Maskable PPO for PUKEY GODDESS SHOT TRICK (PGST)
+# shottrick-rl — Ultra-Fast Rust RL Environment & Maskable PPO for PUKEY GODDESS SHOT TRICK (PGST)
 
-`pgstrl` is a standalone, zero-allocation Rust game engine + PyO3/NumPy vectorized RL environment + Action-Masked PPO training suite for **PUKEY GODDESS SHOT TRICK (PGST)**.
+`shottrick-rl` provides **`shottrick`** — a standalone, zero-allocation Rust game engine + PyO3/NumPy vectorized RL environment — together with an Action-Masked PPO training suite for **PUKEY GODDESS SHOT TRICK (PGST)**.
 
 ## Highlights
-- **Zero-Allocation Deterministic Rust Core (`pgst-core`)**:
+- **Zero-Allocation Deterministic Rust Core (`shottrick-core`)**:
   - Inline `Copy` `Xoshiro256++` PRNG (`GameState` < 256 bytes, bit-identical across threads & platforms).
   - Full core battle rules: all 11 drinks (including dynamic `Astaquila`), all 10 Intoxication Tricks (`Lv1–Lv4` dynamic threshold scaling), `Devil's Liver` & `Bad Buzz` passives, all 15 Femme Tricks (up to 2 simultaneous), coin economy & rerolls, and **99 Showdowns** multi-round mode (candles, HP scaling `30 → 400`, 5/10-round coin skips).
   - Single-thread throughput: **~5.7M steps/sec**.
-- **Parallel Vectorized RL Environment (`pgst-env` + `pgst-py`)**:
+- **Parallel Vectorized RL Environment (`shottrick-env` + `shottrick-py`)**:
   - `OBS_DIM = 134` Markov observation vector with exact Bayesian posterior `U_pool` tracking (`Check` + `Heaven & Hell` safe) and zero hidden-information leakage.
   - `NUM_ACTIONS = 48` phase-decomposed discrete action space with strict public-state Action Masking.
-  - GIL-released Rayon parallel `PgstVecEnv.step_into` with exact truncation `final_obs` preservation for PPO GAE: **~3.35M steps/sec (Rust)** / **~2.0M+ steps/sec (Python)**.
-  - Standard Gymnasium single-env wrapper (`PgstEnv`) passing `gymnasium.utils.env_checker.check_env`.
+  - GIL-released Rayon parallel `ShotTrickVecEnv.step_into` with exact truncation `final_obs` preservation for PPO GAE: **~3.35M steps/sec (Rust)** / **~2.0M+ steps/sec (Python)**.
+  - Standard Gymnasium single-env wrapper (`ShotTrickEnv`) passing `gymnasium.utils.env_checker.check_env`.
 - **Action-Masked PPO + 3-Stage Curriculum (`training/`)**:
   - On `stage3_full_battle` (2 simultaneous Femme Tricks, Femme Limit 60 vs Player 50), a 4-minute CPU curriculum run achieves **94.4% win rate / 60.4% overkill rate** vs **59.4% win / 16.9% overkill** for our hand-engineered combo heuristic (`+35.0%` win rate).
 
@@ -19,7 +19,7 @@
 
 ## Quick Start
 
-### 1. Build & Install the Python Package (`pgstrl`)
+### 1. Build & Install the Python Package (`shottrick`)
 Requires Rust (`cargo`) and Python `>=3.10,<3.14` (recommended: `uv`).
 
 ```bash
@@ -38,9 +38,9 @@ Build standalone distributable artifacts (wheel + sdist):
 
 ```python
 import numpy as np
-from pgstrl import PgstVecEnv, StepBuffers
+from shottrick import ShotTrickVecEnv, StepBuffers
 
-env = PgstVecEnv(num_envs=256, seed=42, preset="stage3_full_battle")
+env = ShotTrickVecEnv(num_envs=256, seed=42, preset="stage3_full_battle")
 buf = StepBuffers.allocate(256)
 buf.observe(env)
 
@@ -54,9 +54,9 @@ for _ in range(1000):
 
 Single-environment Gymnasium usage:
 ```python
-from pgstrl import PgstEnv
+from shottrick import ShotTrickEnv
 
-env = PgstEnv(preset="stage3_full_battle", render_mode="ansi")
+env = ShotTrickEnv(preset="stage3_full_battle", render_mode="ansi")
 obs, info = env.reset(seed=42)
 mask = env.action_masks()
 ```
@@ -64,17 +64,17 @@ mask = env.action_masks()
 ### 3. Interactive Rust CLI & Benchmarks
 ```bash
 # Play manually in your terminal
-cargo run --release --bin pgst-cli -- --preset stage3_full_battle --seed 42
+cargo run --release --bin shottrick-cli -- --preset stage3_full_battle --seed 42
 
 # Single-thread core engine benchmark
-cargo run --release --bin pgst-cli -- --bench 2000000 --preset stage3_full_battle
+cargo run --release --bin shottrick-cli -- --bench 2000000 --preset stage3_full_battle
 
 # Multi-thread Rust VecEnv benchmark (512 envs)
-cargo run --release --bin pgst-vec-bench -- 512 10000 stage3_full_battle
+cargo run --release --bin shottrick-vec-bench -- 512 10000 stage3_full_battle
 ```
 
 ### 4. Baseline Evaluation, Curriculum PPO Training, and Replays
-*(Run from the repository checkout root; `training/` scripts are excluded from the standalone `pgstrl` wheel.)*
+*(Run from the repository checkout root; `training/` scripts are excluded from the standalone `shottrick` wheel.)*
 ```bash
 # Evaluate baselines across all presets
 .venv/bin/python -m training.eval_harness --episodes 2000

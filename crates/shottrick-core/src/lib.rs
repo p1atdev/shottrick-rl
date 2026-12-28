@@ -1,4 +1,4 @@
-//! `pgst-core`: Zero-allocation deterministic game engine for PUKEY GODDESS SHOT TRICK (PGST).
+//! `shottrick-core`: Zero-allocation deterministic game engine for PUKEY GODDESS SHOT TRICK (PGST).
 
 pub mod config;
 pub mod engine;

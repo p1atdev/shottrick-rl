@@ -1,16 +1,16 @@
-//! `pgst-env`: RL observation encoder and parallel zero-allocation `VecEnv` for PGST.
+//! `shottrick-env`: RL observation encoder and parallel zero-allocation `VecEnv` for PGST.
 
 pub mod obs;
 pub mod vec_env;
 
 pub use obs::{OBS_DIM, encode_observation};
-pub use pgst_core;
+pub use shottrick_core;
 pub use vec_env::{StepBatchOut, VecEnv};
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pgst_core::{
+    use shottrick_core::{
         Action, BottleKind, FemmeTrick, GameConfig, NUM_ACTIONS, Outcome, Phase, RngState,
         TrickKind, action_mask, reset, step,
     };

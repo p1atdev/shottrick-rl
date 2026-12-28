@@ -1,4 +1,4 @@
-"""Python integration tests & SPS benchmark for `pgstrl` (PyO3 + Gymnasium)."""
+"""Python integration tests & SPS benchmark for `shottrick` (PyO3 + Gymnasium)."""
 
 from __future__ import annotations
 
@@ -8,14 +8,14 @@ import numpy as np
 import pytest
 from gymnasium.utils.env_checker import check_env
 
-import pgstrl
-from pgstrl import (
+import shottrick
+from shottrick import (
     NUM_ACTIONS,
     OBS_DIM,
     OUTCOME_ONGOING,
     PRESETS,
-    PgstEnv,
-    PgstVecEnv,
+    ShotTrickEnv,
+    ShotTrickVecEnv,
     StepBuffers,
 )
 
@@ -29,12 +29,12 @@ def _sample_legal_actions(masks: np.ndarray, rng: np.random.Generator) -> np.nda
 def test_constants_and_presets():
     assert OBS_DIM == 134
     assert NUM_ACTIONS == 48
-    assert len(pgstrl.ACTION_NAMES) == NUM_ACTIONS
-    assert len(pgstrl.TRICK_NAMES) == 10
-    assert len(pgstrl.FEMME_TRICK_NAMES) == 15
-    assert len(pgstrl.BOTTLE_NAMES) == 11
+    assert len(shottrick.ACTION_NAMES) == NUM_ACTIONS
+    assert len(shottrick.TRICK_NAMES) == 10
+    assert len(shottrick.FEMME_TRICK_NAMES) == 15
+    assert len(shottrick.BOTTLE_NAMES) == 11
     for p in PRESETS:
-        env = PgstVecEnv(num_envs=4, seed=1, preset=p)
+        env = ShotTrickVecEnv(num_envs=4, seed=1, preset=p)
         obs, masks = env.reset(seed=1)
         assert obs.shape == (4, OBS_DIM)
         assert masks.shape == (4, NUM_ACTIONS)
@@ -44,8 +44,8 @@ def test_constants_and_presets():
 
 def test_vec_env_step_and_step_into_exact_equivalence_and_threads():
     n = 96
-    env_a = PgstVecEnv(num_envs=n, seed=123, preset="stage3_full_battle", num_threads=1)
-    env_b = PgstVecEnv(num_envs=n, seed=123, preset="stage3_full_battle", num_threads=4)
+    env_a = ShotTrickVecEnv(num_envs=n, seed=123, preset="stage3_full_battle", num_threads=1)
+    env_b = ShotTrickVecEnv(num_envs=n, seed=123, preset="stage3_full_battle", num_threads=4)
 
     obs_a, mask_a = env_a.reset(seed=123)
     buf = StepBuffers.allocate(n)
@@ -84,7 +84,7 @@ def test_vec_env_step_and_step_into_exact_equivalence_and_threads():
 
 
 def test_vec_env_shape_contiguity_and_error_checks():
-    env = PgstVecEnv(num_envs=1, seed=1)
+    env = ShotTrickVecEnv(num_envs=1, seed=1)
     env.reset(seed=1)
 
     # H1: Transposed 2D shapes with matching flat length MUST be rejected!
@@ -96,7 +96,7 @@ def test_vec_env_shape_contiguity_and_error_checks():
         env.reset_into(np.zeros((1, OBS_DIM), dtype=np.float32), bad_mask)
 
     # Fortran-contiguous and strided non-contiguous buffers must be rejected
-    env2 = PgstVecEnv(num_envs=2, seed=1)
+    env2 = ShotTrickVecEnv(num_envs=2, seed=1)
     f_obs = np.asfortranarray(np.zeros((2, OBS_DIM), dtype=np.float32))
     with pytest.raises(ValueError, match="C-contiguous"):
         env2.reset_into(f_obs, np.zeros((2, NUM_ACTIONS), dtype=np.bool_))
@@ -111,18 +111,18 @@ def test_vec_env_shape_contiguity_and_error_checks():
     with pytest.raises(ValueError):
         env2.step(np.array([0], dtype=np.int64))
     with pytest.raises(ValueError):
-        PgstVecEnv(num_envs=0)
+        ShotTrickVecEnv(num_envs=0)
     with pytest.raises(ValueError):
-        PgstVecEnv(num_envs=2, num_threads=0)
+        ShotTrickVecEnv(num_envs=2, num_threads=0)
     with pytest.raises(ValueError):
-        PgstVecEnv(num_envs=2, preset="does_not_exist")
+        ShotTrickVecEnv(num_envs=2, preset="does_not_exist")
     with pytest.raises(ValueError):
         StepBuffers.allocate(0)
 
 
 def test_auto_reset_false_and_reset_slot():
     n = 4
-    env = PgstVecEnv(num_envs=n, seed=7, preset="stage1_basic", auto_reset=False)
+    env = ShotTrickVecEnv(num_envs=n, seed=7, preset="stage1_basic", auto_reset=False)
     buf = StepBuffers.allocate(n)
     buf.reset(env, seed=7)
     rng = np.random.default_rng(7)
@@ -152,7 +152,7 @@ def test_auto_reset_false_and_reset_slot():
 
 
 def test_gym_env_multi_episode_seeding_and_check_env():
-    env = PgstEnv(preset="stage3_full_battle", seed=7, render_mode="ansi")
+    env = ShotTrickEnv(preset="stage3_full_battle", seed=7, render_mode="ansi")
     with pytest.raises(RuntimeError):
         env.action_masks()
 
@@ -193,14 +193,14 @@ def test_gym_env_multi_episode_seeding_and_check_env():
         env.step(0)
 
     # Gymnasium official check_env passes cleanly with fallback_first_legal mode
-    env_chk = PgstEnv(preset="stage3_full_battle", illegal_action_mode="fallback_first_legal")
+    env_chk = ShotTrickEnv(preset="stage3_full_battle", illegal_action_mode="fallback_first_legal")
     check_env(env_chk, skip_render_check=True)
 
 
 def test_python_vec_env_throughput():
     num_envs = 512
     iters = 500
-    env = PgstVecEnv(num_envs=num_envs, seed=42, preset="stage3_full_battle")
+    env = ShotTrickVecEnv(num_envs=num_envs, seed=42, preset="stage3_full_battle")
     buf = StepBuffers.allocate(num_envs)
     buf.reset(env, seed=42)
     rng = np.random.default_rng(42)

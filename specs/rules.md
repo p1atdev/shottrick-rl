@@ -1,6 +1,6 @@
 # PUKEY GODDESS SHOT TRICK (PGST) — Core Battle Rules Specification (Phase 0, Rev 2)
 
-本ドキュメントは、強化学習環境 `pgst-core` の厳密な仕様書です（Carbon による Phase 0 レビュー指摘 C1–C6, H1–H7, M1–M3, L1–L3 を全反映済み）。  
+本ドキュメントは、強化学習環境 `shottrick-core` の厳密な仕様書です（Carbon による Phase 0 レビュー指摘 C1–C6, H1–H7, M1–M3, L1–L3 を全反映済み）。  
 各数値・仕様には検証ステータスを明記しています：
 - **[Verified]**: 公式情報・攻略Wiki等から確定した仕様
 - **[Configurable / Verify]**: Steam Ver 1.0.2 実機での照合対象。エンジン内ではハードコードせず `default_config.toml` で外部設定化する項目

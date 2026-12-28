@@ -34,7 +34,7 @@ pub struct GameState {
     pub rng: RngState,
     pub phase: Phase,
     /// When an episode terminates via truncation (`max_turns` / `max_steps_per_episode`),
-    /// preserves the live non-terminal `Phase` so `pgst-env` can encode exact `final_obs`
+    /// preserves the live non-terminal `Phase` so `shottrick-env` can encode exact `final_obs`
     /// for PPO GAE value bootstrapping (C1).
     pub truncated_phase: Option<Phase>,
     pub outcome: Outcome,

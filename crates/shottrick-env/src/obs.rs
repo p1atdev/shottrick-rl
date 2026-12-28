@@ -1,6 +1,6 @@
 //! Fixed-size (`OBS_DIM = 134`) Markov observation encoder with exact Bayesian posteriors.
 
-use pgst_core::{
+use shottrick_core::{
     BottleKind, FemmeTrick, GameConfig, GameState, NUM_BOTTLES, NUM_GLASSES, Phase, TrickKind,
     base_abv_for, effective_abv_for, effective_trick_level, unrevealed_pool,
 };

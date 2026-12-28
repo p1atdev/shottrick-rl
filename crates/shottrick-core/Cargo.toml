@@ -1,5 +1,5 @@
 [package]
-name = "pgst-core"
+name = "shottrick-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,5 +10,5 @@ serde = { version = "1.0", features = ["derive"] }
 toml = "0.8"
 
 [[bin]]
-name = "pgst-cli"
-path = "src/bin/pgst_cli.rs"
+name = "shottrick-cli"
+path = "src/bin/shottrick_cli.rs"

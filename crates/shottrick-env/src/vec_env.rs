@@ -3,7 +3,7 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use pgst_core::{
+use shottrick_core::{
     Action, GameConfig, GameState, NUM_ACTIONS, Outcome, Phase, StepError, action_mask, reset,
     step_id,
 };

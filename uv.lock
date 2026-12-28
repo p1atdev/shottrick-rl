@@ -978,43 +978,6 @@ wheels = [
 ]
 
 [[package]]
-name = "pgstrl"
-version = "0.1.0"
-source = { editable = "." }
-dependencies = [
-    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
-    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-]
-
-[package.optional-dependencies]
-dev = [
-    { name = "gymnasium" },
-    { name = "maturin" },
-    { name = "pytest" },
-]
-gym = [
-    { name = "gymnasium" },
-]
-train = [
-    { name = "gymnasium" },
-    { name = "torch", version = "2.14.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "torch", version = "2.16.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "gymnasium", marker = "extra == 'dev'", specifier = ">=1.0" },
-    { name = "gymnasium", marker = "extra == 'gym'", specifier = ">=1.0" },
-    { name = "gymnasium", marker = "extra == 'train'", specifier = ">=1.0" },
-    { name = "maturin", marker = "extra == 'dev'", specifier = ">=1.7" },
-    { name = "numpy", specifier = ">=1.26" },
-    { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0" },
-    { name = "torch", marker = "extra == 'train'", specifier = ">=2.4" },
-]
-provides-extras = ["gym", "train", "dev"]
-
-[[package]]
 name = "pluggy"
 version = "1.7.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1058,6 +1021,43 @@ sdist = { url = "https://files.pythonhosted.org/packages/70/b3/c19426f783614d625
 wheels = [
     { url = "https://files.pythonhosted.org/packages/ef/55/6dc6d6bb953bdfc52519a0059592c52b6e3b8ad51cf8256dffceb55b0610/setuptools-84.2.1-py3-none-any.whl", hash = "sha256:ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2", size = 876263, upload-time = "2026-10-20T19:01:35.678Z" },
 ]
+
+[[package]]
+name = "shottrick"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
+    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+]
+
+[package.optional-dependencies]
+dev = [
+    { name = "gymnasium" },
+    { name = "maturin" },
+    { name = "pytest" },
+]
+gym = [
+    { name = "gymnasium" },
+]
+train = [
+    { name = "gymnasium" },
+    { name = "torch", version = "2.14.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "torch", version = "2.16.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "gymnasium", marker = "extra == 'dev'", specifier = ">=1.0" },
+    { name = "gymnasium", marker = "extra == 'gym'", specifier = ">=1.0" },
+    { name = "gymnasium", marker = "extra == 'train'", specifier = ">=1.0" },
+    { name = "maturin", marker = "extra == 'dev'", specifier = ">=1.7" },
+    { name = "numpy", specifier = ">=1.26" },
+    { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0" },
+    { name = "torch", marker = "extra == 'train'", specifier = ">=2.4" },
+]
+provides-extras = ["gym", "train", "dev"]
 
 [[package]]
 name = "sympy"

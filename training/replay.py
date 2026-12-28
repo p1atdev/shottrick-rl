@@ -8,14 +8,14 @@ from collections import Counter
 
 import numpy as np
 
-from pgstrl import (
+from shottrick import (
     ACTION_NAMES,
     NUM_ACTIONS,
     OUTCOME_DRAW,
     OUTCOME_LOSS,
     OUTCOME_ONGOING,
     OUTCOME_WIN,
-    PgstVecEnv,
+    ShotTrickVecEnv,
     StepBuffers,
 )
 from training.baselines import BASELINE_POLICIES, BatchPolicy
@@ -48,7 +48,7 @@ def replay_episode(
     if max_print_steps < 0:
         raise ValueError(f"max_print_steps must be >= 0, got {max_print_steps}")
 
-    env = PgstVecEnv(num_envs=1, seed=seed, preset=preset, auto_reset=False)
+    env = ShotTrickVecEnv(num_envs=1, seed=seed, preset=preset, auto_reset=False)
     buf = StepBuffers.allocate(1)
     buf.observe(env)
 
@@ -105,7 +105,7 @@ def analyze_strategy(
         raise ValueError(f"seed must be in [0, 2^64), got {seed}")
 
     actual_envs = min(num_envs, num_episodes)
-    env = PgstVecEnv(num_envs=actual_envs, seed=seed, preset=preset, auto_reset=True)
+    env = ShotTrickVecEnv(num_envs=actual_envs, seed=seed, preset=preset, auto_reset=True)
     buf = StepBuffers.allocate(actual_envs)
     buf.observe(env)
 

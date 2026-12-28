@@ -1,4 +1,4 @@
-"""Training, baseline policies, evaluation harness, and Maskable PPO for pgstrl."""
+"""Training, baseline policies, evaluation harness, and Maskable PPO for shottrick-rl."""
 
 from __future__ import annotations
 

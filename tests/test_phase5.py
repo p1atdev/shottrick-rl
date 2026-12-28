@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from pgstrl import NUM_ACTIONS, OBS_DIM, PgstEnv, PgstVecEnv, StepBuffers
+from shottrick import NUM_ACTIONS, OBS_DIM, ShotTrickEnv, ShotTrickVecEnv, StepBuffers
 from training import (
     ComboHeuristicPolicy,
     PPOConfig,
@@ -32,7 +32,7 @@ def test_99_showdowns_evaluation_and_gym_round_tracking():
     assert "Rnd" in table
 
     # Single-env Gymnasium wrapper reports `round` in terminal info["episode"]
-    env = PgstEnv(preset="stage4_99_showdowns", seed=7)
+    env = ShotTrickEnv(preset="stage4_99_showdowns", seed=7)
     env.reset(seed=7)
     pol = ComboHeuristicPolicy()
     rng = np.random.default_rng(7)
@@ -130,7 +130,7 @@ def test_replay_and_strategy_analyzer_including_ppo_and_stateful_hooks(tmp_path:
     # Verify RoundTransition observation invariants (obs[0:7]==0, obs[91:129]==0, obs[131]==1)
     base_toml = Path("specs/default_config.toml").read_text(encoding="utf-8")
     rt_toml = base_toml.replace("auto_skip_trivial_phases = true", "auto_skip_trivial_phases = false")
-    env_rt = PgstVecEnv(num_envs=1, seed=1, preset="stage4_99_showdowns", config_toml=rt_toml)
+    env_rt = ShotTrickVecEnv(num_envs=1, seed=1, preset="stage4_99_showdowns", config_toml=rt_toml)
     buf = StepBuffers.allocate(1)
     buf.observe(env_rt)
     assert buf.obs.shape == (1, OBS_DIM)

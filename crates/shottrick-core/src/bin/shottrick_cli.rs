@@ -3,7 +3,7 @@
 use std::io::{self, Write};
 use std::time::Instant;
 
-use pgst_core::{
+use shottrick_core::{
     Action, FemmeTrick, GameConfig, GameState, NUM_ACTIONS, NUM_GLASSES, Outcome, Phase, RngState,
     TrickKind, action_mask, effective_abv_for, effective_trick_level, reset, step_id,
 };
@@ -94,10 +94,10 @@ fn main() {
 
 fn print_help() {
     println!(
-        "pgst-cli — PUKEY GODDESS SHOT TRICK Engine CLI\n\
+        "shottrick-cli — PUKEY GODDESS SHOT TRICK Engine CLI\n\
          Usage:\n\
-         \tpgst-cli [--preset stage1_basic|stage2_full_tricks|stage3_full_battle|stage4_99_showdowns] [--config path] [--seed N]\n\
-         \tpgst-cli --bench [NUM_STEPS] [--preset ...]\n"
+         \tshottrick-cli [--preset stage1_basic|stage2_full_tricks|stage3_full_battle|stage4_99_showdowns] [--config path] [--seed N]\n\
+         \tshottrick-cli --bench [NUM_STEPS] [--preset ...]\n"
     );
 }
 
@@ -154,7 +154,7 @@ fn run_bench(cfg: &GameConfig, seed: u64, target_steps: usize) {
 
 fn run_interactive(cfg: &GameConfig, seed: u64) {
     let mut state = reset(cfg, seed);
-    println!("=== PUKEY GODDESS SHOT TRICK (pgst-core CLI) ===");
+    println!("=== PUKEY GODDESS SHOT TRICK (shottrick-core CLI) ===");
     println!("Seed: {seed} | Enter action number or 'q' to quit.\n");
 
     let stdin = io::stdin();

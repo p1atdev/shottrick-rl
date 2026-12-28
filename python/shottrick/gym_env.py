@@ -1,4 +1,4 @@
-"""Standard Gymnasium single-environment wrapper around `PgstVecEnv(num_envs=1)`."""
+"""Standard Gymnasium single-environment wrapper around `ShotTrickVecEnv(num_envs=1)`."""
 
 from __future__ import annotations
 
@@ -8,11 +8,11 @@ import gymnasium as gym
 import numpy as np
 from gymnasium import spaces
 
-from pgstrl._pgst_py import NUM_ACTIONS, OBS_DIM, PgstVecEnv
-from pgstrl.buffers import StepBuffers
+from shottrick._shottrick_py import NUM_ACTIONS, OBS_DIM, ShotTrickVecEnv
+from shottrick.buffers import StepBuffers
 
 
-class PgstEnv(gym.Env[np.ndarray, int | np.integer]):
+class ShotTrickEnv(gym.Env[np.ndarray, int | np.integer]):
     """Single-instance Gymnasium environment for PUKEY GODDESS SHOT TRICK (PGST)."""
 
     metadata = {"render_modes": ["ansi"]}
@@ -35,7 +35,7 @@ class PgstEnv(gym.Env[np.ndarray, int | np.integer]):
         self.render_mode = render_mode
         self._default_seed = seed
         self._illegal_action_mode = illegal_action_mode
-        self._vec = PgstVecEnv(
+        self._vec = ShotTrickVecEnv(
             num_envs=1,
             seed=seed,
             preset=preset,
@@ -59,7 +59,7 @@ class PgstEnv(gym.Env[np.ndarray, int | np.integer]):
     def action_masks(self) -> np.ndarray:
         """Return boolean action mask of shape `(NUM_ACTIONS,)` (SB3 MaskablePPO compatible)."""
         if self._needs_reset:
-            raise RuntimeError("PgstEnv.action_masks() called before reset() or after episode ended")
+            raise RuntimeError("ShotTrickEnv.action_masks() called before reset() or after episode ended")
         return self._buf.action_masks[0].copy()
 
     def reset(
@@ -84,7 +84,7 @@ class PgstEnv(gym.Env[np.ndarray, int | np.integer]):
         self, action: int | np.integer
     ) -> tuple[np.ndarray, float, bool, bool, dict[str, Any]]:
         if self._needs_reset:
-            raise RuntimeError("PgstEnv.step() called before reset() or after episode ended")
+            raise RuntimeError("ShotTrickEnv.step() called before reset() or after episode ended")
         act_id = int(np.asarray(action).item())
         if (
             self._illegal_action_mode == "fallback_first_legal"

@@ -1,10 +1,10 @@
-"""pgstrl — High-performance Rust RL environment for PUKEY GODDESS SHOT TRICK (PGST)."""
+"""shottrick — High-performance Rust RL environment for PUKEY GODDESS SHOT TRICK (PGST)."""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from pgstrl._pgst_py import (
+from shottrick._shottrick_py import (
     ACTION_NAMES,
     BOTTLE_NAMES,
     FEMME_TRICK_NAMES,
@@ -16,12 +16,12 @@ from pgstrl._pgst_py import (
     OUTCOME_WIN,
     PRESETS,
     TRICK_NAMES,
-    PgstVecEnv,
+    ShotTrickVecEnv,
 )
-from pgstrl.buffers import StepBuffers
+from shottrick.buffers import StepBuffers
 
 if TYPE_CHECKING:
-    from pgstrl.gym_env import PgstEnv as PgstEnv
+    from shottrick.gym_env import ShotTrickEnv as ShotTrickEnv
 
 __all__ = [
     "ACTION_NAMES",
@@ -35,15 +35,15 @@ __all__ = [
     "OUTCOME_WIN",
     "PRESETS",
     "TRICK_NAMES",
-    "PgstVecEnv",
+    "ShotTrickVecEnv",
     "StepBuffers",
-    "PgstEnv",
+    "ShotTrickEnv",
 ]
 
 
 def __getattr__(name: str):
-    if name == "PgstEnv":
-        from pgstrl.gym_env import PgstEnv
+    if name == "ShotTrickEnv":
+        from shottrick.gym_env import ShotTrickEnv
 
-        return PgstEnv
-    raise AttributeError(f"module 'pgstrl' has no attribute {name!r}")
+        return ShotTrickEnv
+    raise AttributeError(f"module 'shottrick' has no attribute {name!r}")

@@ -1,4 +1,4 @@
-"""Pre-allocated C-contiguous NumPy buffers for zero-allocation `PgstVecEnv.step_into`."""
+"""Pre-allocated C-contiguous NumPy buffers for zero-allocation `ShotTrickVecEnv.step_into`."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from pgstrl._pgst_py import NUM_ACTIONS, OBS_DIM, PgstVecEnv
+from shottrick._shottrick_py import NUM_ACTIONS, OBS_DIM, ShotTrickVecEnv
 
 
 @dataclass(slots=True)
@@ -52,16 +52,16 @@ class StepBuffers:
             ep_rounds=np.zeros((num_envs,), dtype=np.uint16),
         )
 
-    def reset(self, env: PgstVecEnv, seed: int | None = None) -> None:
+    def reset(self, env: ShotTrickVecEnv, seed: int | None = None) -> None:
         env.reset_into(self.obs, self.action_masks, seed=seed)
 
-    def observe(self, env: PgstVecEnv) -> None:
+    def observe(self, env: ShotTrickVecEnv) -> None:
         env.observe_into(self.obs, self.action_masks)
 
-    def reset_slot(self, env: PgstVecEnv, idx: int, seed: int | None = None) -> None:
+    def reset_slot(self, env: ShotTrickVecEnv, idx: int, seed: int | None = None) -> None:
         env.reset_slot_into(idx, self.obs, self.action_masks, seed=seed)
 
-    def step(self, env: PgstVecEnv, actions: np.ndarray) -> None:
+    def step(self, env: ShotTrickVecEnv, actions: np.ndarray) -> None:
         env.step_into(
             actions,
             self.obs,

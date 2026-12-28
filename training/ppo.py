@@ -14,7 +14,7 @@ import torch
 import torch.nn as nn
 from torch.nn import functional as F
 
-from pgstrl import NUM_ACTIONS, OBS_DIM, OUTCOME_WIN, PgstVecEnv, StepBuffers
+from shottrick import NUM_ACTIONS, OBS_DIM, OUTCOME_WIN, ShotTrickVecEnv, StepBuffers
 from training.eval_harness import EvalMetrics, evaluate_policy, format_metrics_table
 
 
@@ -376,7 +376,7 @@ def train_ppo(cfg: PPOConfig) -> tuple[MaskedActorCritic, EvalMetrics]:
     np.random.seed(cfg.seed)
     num_updates = max(1, cfg.total_timesteps // batch_size)
 
-    env = PgstVecEnv(
+    env = ShotTrickVecEnv(
         num_envs=cfg.num_envs,
         seed=cfg.seed,
         preset=cfg.preset,

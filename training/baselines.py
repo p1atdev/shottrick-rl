@@ -6,7 +6,7 @@ from typing import Protocol, runtime_checkable
 
 import numpy as np
 
-# Action ID constants matching `pgst_core::Action::to_id`
+# Action ID constants matching `shottrick_core::Action::to_id`
 ACT_ACCEPT_FT = 0
 ACT_CHANGE_FT = 1
 ACT_ACCEPT_BOTTLES = 2
@@ -33,7 +33,7 @@ ACT_SKIP_10 = 47
 
 TWO_GLASS_PAIRS = ((0, 1, 2), (0, 2, 1), (1, 2, 0))
 
-# Observation slice indices matching `pgst_env::obs`
+# Observation slice indices matching `shottrick_env::obs`
 OBS_PHASE = slice(0, 7)
 OBS_P_LIMIT = 9          # player_limit / 100
 OBS_P_MARGIN = 10        # (player_limit - player_intox) / 50
@@ -57,7 +57,7 @@ OBS_ROUND_TRANSITION = 131
 OBS_LIVES_NORM = 132
 OBS_SHOWDOWN_ENABLED = 133
 
-# Femme trick indices matching `pgst_core::FemmeTrick`
+# Femme trick indices matching `shottrick_core::FemmeTrick`
 FT_DOUBLE = 0
 FT_TRIPLE = 1
 FT_BRAIN_FOG = 2

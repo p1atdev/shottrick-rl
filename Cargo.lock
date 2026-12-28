@@ -154,33 +154,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
-name = "pgst-core"
-version = "0.1.0"
-dependencies = [
- "serde",
- "toml",
-]
-
-[[package]]
-name = "pgst-env"
-version = "0.1.0"
-dependencies = [
- "pgst-core",
- "rayon",
-]
-
-[[package]]
-name = "pgst-py"
-version = "0.1.0"
-dependencies = [
- "numpy",
- "pgst-core",
- "pgst-env",
- "pyo3",
- "rayon",
-]
-
-[[package]]
 name = "portable-atomic"
 version = "1.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -339,6 +312,33 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bf41e0cfaf7226dca15e8197172c295a782857fcb97fad1808a166870dee75a3"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "shottrick-core"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "toml",
+]
+
+[[package]]
+name = "shottrick-env"
+version = "0.1.0"
+dependencies = [
+ "rayon",
+ "shottrick-core",
+]
+
+[[package]]
+name = "shottrick-py"
+version = "0.1.0"
+dependencies = [
+ "numpy",
+ "pyo3",
+ "rayon",
+ "shottrick-core",
+ "shottrick-env",
 ]
 
 [[package]]

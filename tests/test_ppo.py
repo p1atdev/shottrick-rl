@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 import torch
 
-from pgstrl import NUM_ACTIONS, OBS_DIM
+from shottrick import NUM_ACTIONS, OBS_DIM
 from training import (
     MaskedActorCritic,
     PPOConfig,

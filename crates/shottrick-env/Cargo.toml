@@ -1,14 +1,14 @@
 [package]
-name = "pgst-env"
+name = "shottrick-env"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "RL observation encoder, action masking, and parallel VecEnv for PGST"
 
 [dependencies]
-pgst-core = { path = "../pgst-core" }
+shottrick-core = { path = "../shottrick-core" }
 rayon = { workspace = true }
 
 [[bin]]
-name = "pgst-vec-bench"
+name = "shottrick-vec-bench"
 path = "src/bin/vec_bench.rs"

@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-import pgstrl
+import shottrick
 from training import (
     ComboHeuristicPolicy,
     RandomPolicy,
@@ -53,7 +53,7 @@ from training.baselines import (
 
 
 def test_rust_python_constant_parity():
-    names = pgstrl.ACTION_NAMES
+    names = shottrick.ACTION_NAMES
     assert names[ACT_ACCEPT_FT] == "AcceptFemmeTrick"
     assert names[ACT_CHANGE_FT] == "ChangeFemmeTrick"
     assert names[ACT_ACCEPT_BOTTLES] == "AcceptBottles"
@@ -79,7 +79,7 @@ def test_rust_python_constant_parity():
     assert names[ACT_SKIP_5] == "Skip5Rounds"
     assert names[ACT_SKIP_10] == "Skip10Rounds"
 
-    ft = pgstrl.FEMME_TRICK_NAMES
+    ft = shottrick.FEMME_TRICK_NAMES
     assert ft[FT_DOUBLE] == "Double"
     assert ft[FT_TRIPLE] == "Triple"
     assert ft[FT_BRAIN_FOG] == "BrainFog"
@@ -194,8 +194,8 @@ def test_eval_harness_edge_cases_and_custom_configs():
     assert sp.done_events >= 20
 
     # All-False terminal mask safety for both deterministic heuristics
-    obs_zero = np.zeros((2, pgstrl.OBS_DIM), dtype=np.float32)
-    mask_zero = np.zeros((2, pgstrl.NUM_ACTIONS), dtype=np.bool_)
+    obs_zero = np.zeros((2, shottrick.OBS_DIM), dtype=np.float32)
+    mask_zero = np.zeros((2, shottrick.NUM_ACTIONS), dtype=np.bool_)
     rng = np.random.default_rng(0)
     for pol in (SafeGreedyPolicy(), ComboHeuristicPolicy()):
         acts = pol.act(obs_zero, mask_zero, rng)

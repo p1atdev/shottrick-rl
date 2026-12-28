@@ -2,8 +2,8 @@
 
 use std::time::Instant;
 
-use pgst_core::{GameConfig, NUM_ACTIONS, RngState};
-use pgst_env::{OBS_DIM, StepBatchOut, VecEnv};
+use shottrick_core::{GameConfig, NUM_ACTIONS, RngState};
+use shottrick_env::{OBS_DIM, StepBatchOut, VecEnv};
 
 fn main() {
     let num_envs: usize = std::env::args()

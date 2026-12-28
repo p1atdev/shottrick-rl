@@ -1,13 +1,13 @@
-//! PyO3 + NumPy bindings for `pgst-env` with GIL release, exact 2D shape checks, and zero-alloc `step_into`.
+//! PyO3 + NumPy bindings for `shottrick-env` with GIL release, exact 2D shape checks, and zero-alloc `step_into`.
 
 use numpy::{
     Element, IntoPyArray, PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray1, PyReadwriteArray1,
     PyReadwriteArray2,
 };
-use pgst_core::{
+use shottrick_core::{
     Action, BottleKind, FemmeTrick, GameConfig, NUM_ACTIONS, Outcome, PRESET_NAMES, TrickKind,
 };
-use pgst_env::{OBS_DIM, StepBatchOut, VecEnv};
+use shottrick_env::{OBS_DIM, StepBatchOut, VecEnv};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
@@ -17,15 +17,15 @@ type ResetOut<'py> = (Bound<'py, PyArray2<f32>>, Bound<'py, PyArray2<bool>>);
 type ResetSlotOut<'py> = (Bound<'py, PyArray1<f32>>, Bound<'py, PyArray1<bool>>);
 
 /// High-throughput Rust vectorized environment for PUKEY GODDESS SHOT TRICK (PGST).
-#[pyclass]
-pub struct PgstVecEnv {
+#[pyclass(module = "shottrick")]
+pub struct ShotTrickVecEnv {
     inner: VecEnv,
     action_buf: Vec<usize>,
     pool: Option<ThreadPool>,
 }
 
 #[pymethods]
-impl PgstVecEnv {
+impl ShotTrickVecEnv {
     #[new]
     #[pyo3(signature = (
         num_envs,
@@ -497,21 +497,21 @@ impl PgstVecEnv {
         }
         if matches!(
             obs_phase,
-            pgst_core::Phase::BottleDecision
-                | pgst_core::Phase::TrickPhase
-                | pgst_core::Phase::PickOneGlass
-                | pgst_core::Phase::PickTwoGlasses
-                | pgst_core::Phase::SmashGlass
+            shottrick_core::Phase::BottleDecision
+                | shottrick_core::Phase::TrickPhase
+                | shottrick_core::Phase::PickOneGlass
+                | shottrick_core::Phase::PickTwoGlasses
+                | shottrick_core::Phase::SmashGlass
         ) {
             let bottles = st.offered_bottles.map(|b| b.name());
             extra.push_str(&format!(" | Bottles {bottles:?}"));
         }
         if matches!(
             obs_phase,
-            pgst_core::Phase::TrickPhase
-                | pgst_core::Phase::PickOneGlass
-                | pgst_core::Phase::PickTwoGlasses
-                | pgst_core::Phase::SmashGlass
+            shottrick_core::Phase::TrickPhase
+                | shottrick_core::Phase::PickOneGlass
+                | shottrick_core::Phase::PickTwoGlasses
+                | shottrick_core::Phase::SmashGlass
         ) {
             let glasses: Vec<String> = st
                 .glasses
@@ -519,7 +519,7 @@ impl PgstVecEnv {
                 .enumerate()
                 .map(|(g, s)| {
                     if s.current_revealed {
-                        let eff = pgst_core::effective_abv_for(
+                        let eff = shottrick_core::effective_abv_for(
                             s.current_bottle,
                             s.blessing_mult,
                             st,
@@ -577,8 +577,8 @@ fn check_c_2d<T: Element>(
 }
 
 #[pymodule]
-fn _pgst_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add_class::<PgstVecEnv>()?;
+fn _shottrick_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<ShotTrickVecEnv>()?;
     m.add("OBS_DIM", OBS_DIM)?;
     m.add("NUM_ACTIONS", NUM_ACTIONS)?;
     m.add("OUTCOME_ONGOING", Outcome::Ongoing as u8)?;

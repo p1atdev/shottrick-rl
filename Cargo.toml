@@ -1,9 +1,9 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/pgst-core",
-    "crates/pgst-env",
-    "crates/pgst-py",
+    "crates/shottrick-core",
+    "crates/shottrick-env",
+    "crates/shottrick-py",
 ]
 
 [workspace.package]

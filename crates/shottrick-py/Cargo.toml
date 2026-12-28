@@ -1,12 +1,12 @@
 [package]
-name = "pgst-py"
+name = "shottrick-py"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "PyO3 + NumPy Python bindings for pgst-env"
+description = "PyO3 + NumPy Python bindings for shottrick-env"
 
 [lib]
-name = "_pgst_py"
+name = "_shottrick_py"
 crate-type = ["cdylib"]
 
 [features]
@@ -15,7 +15,7 @@ extension-module = ["pyo3/extension-module"]
 
 [dependencies]
 numpy = "0.30"
-pgst-core = { path = "../pgst-core" }
-pgst-env = { path = "../pgst-env" }
+shottrick-core = { path = "../shottrick-core" }
+shottrick-env = { path = "../shottrick-env" }
 pyo3 = { version = "0.30" }
 rayon = { workspace = true }

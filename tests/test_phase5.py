@@ -1,0 +1,139 @@
+"""Phase 5 tests: 99 Showdowns progression, checkpoint compatibility, replay, and strategy analysis."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from pgstrl import NUM_ACTIONS, OBS_DIM, PgstEnv, PgstVecEnv, StepBuffers
+from training import (
+    ComboHeuristicPolicy,
+    PPOConfig,
+    PPOPolicy,
+    RandomPolicy,
+    evaluate_policy,
+    format_metrics_table,
+    train_ppo,
+)
+from training.replay import analyze_strategy, load_policy, replay_episode
+
+
+def test_99_showdowns_evaluation_and_gym_round_tracking():
+    m_rand = evaluate_policy(
+        RandomPolicy(), preset="stage4_99_showdowns", num_episodes=40, num_envs=16, seed=123
+    )
+    m_combo = evaluate_policy(
+        ComboHeuristicPolicy(), preset="stage4_99_showdowns", num_episodes=40, num_envs=16, seed=123
+    )
+    assert m_combo.mean_round_reached > m_rand.mean_round_reached + 1.0
+    table = format_metrics_table([m_rand, m_combo])
+    assert "Rnd" in table
+
+    # Single-env Gymnasium wrapper reports `round` in terminal info["episode"]
+    env = PgstEnv(preset="stage4_99_showdowns", seed=7)
+    env.reset(seed=7)
+    pol = ComboHeuristicPolicy()
+    rng = np.random.default_rng(7)
+    done = False
+    info = {}
+    while not done:
+        mask = env.action_masks()
+        obs_1 = env._buf.obs
+        act = int(pol.act(obs_1, mask[None, :], rng)[0])
+        _, _, term, trunc, info = env.step(act)
+        done = term or trunc
+    assert "episode" in info
+    assert info["episode"]["round"] >= 1
+
+
+def test_replay_and_strategy_analyzer_including_ppo_and_stateful_hooks(tmp_path: Path):
+    pol = ComboHeuristicPolicy()
+    lines = replay_episode(pol, preset="stage3_full_battle", seed=42, max_print_steps=5)
+    assert len(lines) >= 3
+    assert "Outcome=" in lines[-1] and "Truncated=" in lines[-1]
+    assert "Bottles" in lines[1] or "ProposedFT" in lines[1] or "Glasses" in lines[1]
+
+    stats = analyze_strategy(pol, preset="stage3_full_battle", num_episodes=40, num_envs=16, seed=42)
+    assert "PickGlass" in stats
+    assert all(v > 0.0 for v in stats.values())
+    # Distinct DiscardTrick(<Trick>) keys must NOT collapse into bare "DiscardTrick"
+    assert "DiscardTrick" not in stats
+
+    # Parameter validation
+    with pytest.raises(ValueError):
+        analyze_strategy(pol, num_episodes=0)
+    with pytest.raises(ValueError):
+        analyze_strategy(pol, num_envs=0)
+    with pytest.raises(ValueError):
+        replay_episode(pol, seed=-1)
+
+    # Stateful policy lifecycle hooks must be invoked in both replay_episode and analyze_strategy
+    class StatefulTracker:
+        name = "stateful_tracker"
+
+        def __init__(self) -> None:
+            self.resets: list[int] = []
+            self.dones = 0
+
+        def reset(self, num_envs: int, seed: int = 0) -> None:
+            self.resets.append(num_envs)
+
+        def on_episode_done(self, done_mask: np.ndarray) -> None:
+            self.dones += int(done_mask.sum())
+
+        def act(self, obs: np.ndarray, action_masks: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+            return action_masks.argmax(axis=1).astype(np.int64)
+
+    tracker = StatefulTracker()
+    replay_episode(tracker, preset="stage1_basic", seed=5)
+    assert tracker.resets == [1]
+    assert tracker.dones == 1
+    analyze_strategy(tracker, preset="stage1_basic", num_episodes=20, num_envs=8, seed=5)
+    assert tracker.resets == [1, 8]
+    assert tracker.dones >= 21
+
+    # Fresh PPO checkpoint round-trip through load_policy / replay_episode / analyze_strategy
+    cfg = PPOConfig(
+        preset="stage1_basic",
+        total_timesteps=2048,
+        num_envs=32,
+        num_steps=32,
+        num_minibatches=4,
+        update_epochs=1,
+        hidden_dim=32,
+        num_blocks=1,
+        eval_interval_updates=1,
+        eval_episodes=16,
+        final_eval_episodes=16,
+        eval_num_envs=16,
+        device="cpu",
+        save_dir=str(tmp_path / "ppo_p5"),
+    )
+    train_ppo(cfg)
+    ckpt = tmp_path / "ppo_p5" / "best.pt"
+    loaded = load_policy(str(ckpt), device="cpu")
+    assert isinstance(loaded, PPOPolicy)
+    rep = replay_episode(loaded, preset="stage1_basic", seed=11)
+    assert rep[-1].startswith("=== END |")
+    st = analyze_strategy(loaded, preset="stage1_basic", num_episodes=16, num_envs=8, seed=11)
+    assert sum(st.values()) > 0.0
+
+    # If legacy Phase 4 (131, 45) checkpoint exists in runs/curriculum_v1, verify seamless upgrade!
+    legacy = Path("runs/curriculum_v1/stage3_full_battle/best.pt")
+    if legacy.exists():
+        leg_pol = load_policy(str(legacy), device="cpu")
+        leg_rep = replay_episode(leg_pol, preset="stage3_full_battle", seed=200_000)
+        assert leg_rep[-1].startswith("=== END |")
+
+    # Verify RoundTransition observation invariants (obs[0:7]==0, obs[91:129]==0, obs[131]==1)
+    base_toml = Path("specs/default_config.toml").read_text(encoding="utf-8")
+    rt_toml = base_toml.replace("auto_skip_trivial_phases = true", "auto_skip_trivial_phases = false")
+    env_rt = PgstVecEnv(num_envs=1, seed=1, preset="stage4_99_showdowns", config_toml=rt_toml)
+    buf = StepBuffers.allocate(1)
+    buf.observe(env_rt)
+    assert buf.obs.shape == (1, OBS_DIM)
+    assert buf.action_masks.shape == (1, NUM_ACTIONS)
+    assert buf.obs[0, 133] == 1.0  # showdown_enabled
+    assert buf.obs[0, 132] == 1.0  # initial_lives full

@@ -41,6 +41,9 @@ def run_asymmetric_training(
     glass_dim: int = 64,
     policy_name: str = "ppo_dr_det",
     device: str = "auto",
+    amp_dtype: str = "none",
+    compile_model: bool = False,
+    compile_mode: str = "default",
     num_threads: int | None = None,
     seed: int = 42,
     val_episodes: int = 500,
@@ -89,6 +92,9 @@ def run_asymmetric_training(
         eval_seed=val_seed,
         final_eval_seed=test_seed,
         device=device,
+        amp_dtype=amp_dtype,
+        compile_model=compile_model,
+        compile_mode=compile_mode,
         num_threads=num_threads,
         load_checkpoint=load_checkpoint,
         save_dir=str(out_dir),
@@ -168,6 +174,19 @@ def main() -> None:
     parser.add_argument("--glass-dim", type=int, default=64)
     parser.add_argument("--policy-name", type=str, default="ppo_dr_det")
     parser.add_argument("--device", type=str, default="auto")
+    parser.add_argument(
+        "--amp-dtype",
+        type=str,
+        default="none",
+        choices=("none", "auto", "fp16", "bf16"),
+    )
+    parser.add_argument("--compile", action="store_true", help="Enable torch.compile()")
+    parser.add_argument(
+        "--compile-mode",
+        type=str,
+        default="default",
+        choices=("default", "reduce-overhead", "max-autotune-no-cudagraphs"),
+    )
     parser.add_argument("--num-threads", type=int, default=None)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--val-episodes", type=int, default=500)
@@ -190,6 +209,9 @@ def main() -> None:
         glass_dim=args.glass_dim,
         policy_name=args.policy_name,
         device=args.device,
+        amp_dtype=args.amp_dtype,
+        compile_model=args.compile,
+        compile_mode=args.compile_mode,
         num_threads=args.num_threads,
         seed=args.seed,
         val_episodes=args.val_episodes,

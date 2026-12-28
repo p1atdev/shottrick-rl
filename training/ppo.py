@@ -761,6 +761,93 @@ class PPOPolicy:
         return (u < cdf).argmax(axis=-1).astype(np.int64)
 
 
+VALID_COMPILE_MODES: tuple[str, ...] = (
+    "default",
+    "reduce-overhead",
+    "max-autotune-no-cudagraphs",
+)
+
+
+def resolve_amp_dtype(requested: str, device: torch.device) -> torch.dtype | None:
+    """Resolve AMP autocast dtype (`none` / `auto` / `fp16` / `bf16`) for `device`."""
+    if requested == "none":
+        return None
+    if requested == "auto":
+        if device.type != "cuda":
+            return None
+        major, _ = torch.cuda.get_device_capability(device)
+        # Turing (T4, sm_75) gets native TensorCore speedup on fp16; Ampere+ (L4/A100/H100) uses bf16.
+        return torch.bfloat16 if major >= 8 else torch.float16
+    if requested == "fp16":
+        if device.type != "cuda":
+            raise ValueError(f"amp_dtype='fp16' requires CUDA device, got {device}")
+        return torch.float16
+    if requested == "bf16":
+        if device.type == "mps":
+            raise ValueError(f"amp_dtype='bf16' is not supported on {device}")
+        if device.type == "cuda":
+            major, _ = torch.cuda.get_device_capability(device)
+            if major < 8:
+                raise ValueError(
+                    f"amp_dtype='bf16' requires CUDA compute capability >= 8.0, got sm_{major}x "
+                    "(use 'auto' or 'fp16')"
+                )
+        return torch.bfloat16
+    raise ValueError(f"unsupported amp_dtype: {requested!r} (expected 'none', 'auto', 'fp16', or 'bf16')")
+
+
+def _load_optimizer_state_for_device(
+    optimizer: torch.optim.Optimizer,
+    opt_sd: dict[str, Any],
+    device: torch.device,
+) -> None:
+    """Load Adam state_dict safely across CPU/MPS/CUDA and fused/unfused transitions."""
+    use_fused = device.type == "cuda"
+    patched_groups = []
+    for pg in opt_sd.get("param_groups", []):
+        pg_copy = dict(pg)
+        pg_copy["fused"] = use_fused
+        patched_groups.append(pg_copy)
+
+    patched_state: dict[Any, Any] = {}
+    for k, st in opt_sd.get("state", {}).items():
+        if isinstance(st, dict):
+            st_copy = dict(st)
+            step = st_copy.get("step")
+            if isinstance(step, torch.Tensor):
+                st_copy["step"] = (
+                    step.to(device=device, dtype=torch.float32) if use_fused else step.cpu()
+                )
+            patched_state[k] = st_copy
+        else:
+            patched_state[k] = st
+
+    optimizer.load_state_dict({"state": patched_state, "param_groups": patched_groups})
+
+
+def _act_and_value_from_logits(
+    logits: torch.Tensor,
+    value: torch.Tensor,
+    action_masks: torch.Tensor,
+    action: torch.Tensor | None = None,
+    deterministic: bool = False,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Compute exact fp32 masked distribution & log-prob from model `(logits, value)`."""
+    logits_f = logits.float()
+    value_f = value.float()
+    probs, log_probs, entropy, masked_logits = MaskedActorCritic._masked_dist_tensors(
+        logits_f, action_masks
+    )
+    if action is None:
+        if deterministic:
+            action = masked_logits.argmax(dim=-1)
+        else:
+            probs_norm = probs / probs.sum(dim=-1, keepdim=True).clamp_min(1e-12)
+            action = torch.multinomial(probs_norm, num_samples=1).squeeze(-1)
+    chosen_logprob = log_probs.gather(-1, action.unsqueeze(-1)).squeeze(-1)
+    return action, chosen_logprob, entropy, value_f
+
+
 @dataclass
 class PPOConfig:
     preset: str = "stage3_full_battle"
@@ -794,6 +881,9 @@ class PPOConfig:
     eval_seed: int = 100_000
     final_eval_seed: int = 200_000
     device: str = "auto"
+    amp_dtype: str = "none"
+    compile_model: bool = False
+    compile_mode: str = "default"
     num_threads: int | None = None
     load_checkpoint: str | None = None
     resume: bool = False
@@ -807,6 +897,7 @@ def save_checkpoint(
     cfg: PPOConfig,
     global_step: int,
     eval_metrics: EvalMetrics | None = None,
+    scaler: torch.amp.GradScaler | None = None,
 ) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
@@ -821,6 +912,8 @@ def save_checkpoint(
             eval_metrics.mean_round_reached if eval_metrics is not None else None
         ),
     }
+    if scaler is not None and scaler.is_enabled():
+        payload["scaler_state_dict"] = scaler.state_dict()
     torch.save(payload, path)
 
 
@@ -840,7 +933,15 @@ def train_ppo(cfg: PPOConfig) -> tuple[ActorCriticModel, EvalMetrics]:
     if minibatch_size < 2:
         raise ValueError(f"minibatch_size must be >= 2, got {minibatch_size}")
 
+    if cfg.compile_mode not in VALID_COMPILE_MODES:
+        raise ValueError(
+            f"unsupported compile_mode: {cfg.compile_mode!r} (expected one of {VALID_COMPILE_MODES})"
+        )
+
     device = resolve_device(cfg.device)
+    amp_dt = resolve_amp_dtype(cfg.amp_dtype, device)
+    if device.type == "cuda":
+        torch.set_float32_matmul_precision("high")
     torch.manual_seed(cfg.seed)
     np.random.seed(cfg.seed)
     num_updates = max(1, cfg.total_timesteps // batch_size)
@@ -866,19 +967,40 @@ def train_ppo(cfg: PPOConfig) -> tuple[ActorCriticModel, EvalMetrics]:
         num_heads=cfg.num_heads,
         glass_dim=cfg.glass_dim,
     ).to(device)
-    optimizer = torch.optim.Adam(model.parameters(), lr=cfg.learning_rate, eps=1e-5)
+    adam_kwargs: dict[str, Any] = {"lr": cfg.learning_rate, "eps": 1e-5}
+    if device.type == "cuda":
+        adam_kwargs["fused"] = True
+    optimizer = torch.optim.Adam(model.parameters(), **adam_kwargs)
+    use_scaler = device.type == "cuda" and amp_dt == torch.float16
+    scaler = torch.amp.GradScaler("cuda", enabled=use_scaler)
 
     global_step = 0
     if cfg.load_checkpoint is not None:
         ckpt = torch.load(cfg.load_checkpoint, map_location=device, weights_only=True)
         upgraded = _load_compatible_state_dict(model, ckpt)
         if cfg.resume and not upgraded and "optimizer_state_dict" in ckpt:
-            optimizer.load_state_dict(ckpt["optimizer_state_dict"])
+            _load_optimizer_state_for_device(optimizer, ckpt["optimizer_state_dict"], device)
             global_step = int(ckpt.get("global_step", 0))
+            if use_scaler and "scaler_state_dict" in ckpt:
+                scaler.load_state_dict(ckpt["scaler_state_dict"])
         print(
             f"[PPO] Loaded weights from {cfg.load_checkpoint} "
             f"(resume={cfg.resume}, upgraded_131_to_134={upgraded})"
         )
+
+    # Keep `model` unwrapped for clean checkpointing & evaluation; compile execution wrappers separately.
+    train_fn = (
+        torch.compile(model, mode=cfg.compile_mode) if cfg.compile_model else model
+    )
+    rollout_fn = (
+        torch.compile(model, mode="default") if cfg.compile_model else model
+    )
+    mark_cudagraph_step = (
+        cfg.compile_model
+        and cfg.compile_mode == "reduce-overhead"
+        and hasattr(torch, "compiler")
+        and hasattr(torch.compiler, "cudagraph_mark_step_begin")
+    )
 
     save_dir = Path(cfg.save_dir)
     save_dir.mkdir(parents=True, exist_ok=True)
@@ -893,6 +1015,10 @@ def train_ppo(cfg: PPOConfig) -> tuple[ActorCriticModel, EvalMetrics]:
     logp_buf = torch.zeros((cfg.num_steps, cfg.num_envs), dtype=torch.float32, device=device)
     val_buf = torch.zeros((cfg.num_steps, cfg.num_envs), dtype=torch.float32, device=device)
 
+    use_pinned = device.type == "cuda"
+    obs_stage = torch.empty((cfg.num_envs, OBS_DIM), dtype=torch.float32, pin_memory=use_pinned)
+    mask_stage = torch.empty((cfg.num_envs, NUM_ACTIONS), dtype=torch.bool, pin_memory=use_pinned)
+
     # Host-side pre-allocated reward/done buffers for single batched H2D transfer (Finding #8)
     rew_cpu = np.zeros((cfg.num_steps, cfg.num_envs), dtype=np.float32)
     done_cpu = np.zeros((cfg.num_steps, cfg.num_envs), dtype=np.float32)
@@ -904,8 +1030,10 @@ def train_ppo(cfg: PPOConfig) -> tuple[ActorCriticModel, EvalMetrics]:
     start_step = global_step
     start_time = time.perf_counter()
 
+    amp_label = str(amp_dt).replace("torch.", "") if amp_dt is not None else "fp32"
     print(
-        f"[PPO] preset={cfg.preset} device={device} envs={cfg.num_envs} "
+        f"[PPO] preset={cfg.preset} arch={cfg.arch_type} device={device} amp={amp_label} "
+        f"compile={cfg.compile_model}({cfg.compile_mode}) envs={cfg.num_envs} "
         f"steps={cfg.num_steps} updates={num_updates} total_steps={num_updates * batch_size:,}"
     )
 
@@ -925,12 +1053,24 @@ def train_ppo(cfg: PPOConfig) -> tuple[ActorCriticModel, EvalMetrics]:
 
         with torch.no_grad():
             for t in range(cfg.num_steps):
-                obs_t = torch.from_numpy(buf.obs).to(device)
-                mask_t = torch.from_numpy(buf.action_masks).to(device)
+                if use_pinned:
+                    obs_stage.copy_(torch.from_numpy(buf.obs))
+                    mask_stage.copy_(torch.from_numpy(buf.action_masks))
+                    obs_t = obs_stage.to(device, non_blocking=True)
+                    mask_t = mask_stage.to(device, non_blocking=True)
+                else:
+                    obs_t = torch.from_numpy(buf.obs).to(device)
+                    mask_t = torch.from_numpy(buf.action_masks).to(device)
                 obs_buf[t] = obs_t
                 mask_buf[t] = mask_t
 
-                action_t, logp_t, _, val_t = model.act_and_value(obs_t, mask_t)
+                with torch.amp.autocast(
+                    device_type=device.type, dtype=amp_dt, enabled=(amp_dt is not None)
+                ):
+                    logits_t, raw_val_t = rollout_fn(obs_t)
+                action_t, logp_t, _, val_t = _act_and_value_from_logits(
+                    logits_t, raw_val_t, mask_t
+                )
                 act_buf[t] = action_t
                 logp_buf[t] = logp_t
                 val_buf[t] = val_t
@@ -958,19 +1098,22 @@ def train_ppo(cfg: PPOConfig) -> tuple[ActorCriticModel, EvalMetrics]:
                     ep_ret_sum += float(buf.ep_returns[done_idx].sum())
 
             # Single batched critic call for `next_obs` + all truncated `final_obs`!
-            if trunc_records:
-                fobs_list = [rec[2] for rec in trunc_records]
-                all_v_obs = np.concatenate([buf.obs, *fobs_list], axis=0)
-                all_vals = model.get_value(torch.from_numpy(all_v_obs).to(device))
-                next_value = all_vals[: cfg.num_envs]
-                fvals_np = all_vals[cfg.num_envs :].cpu().numpy()
-                cursor = 0
-                for t_idx, env_idxs, _ in trunc_records:
-                    k = env_idxs.size
-                    rew_cpu[t_idx, env_idxs] += cfg.gamma * fvals_np[cursor : cursor + k]
-                    cursor += k
-            else:
-                next_value = model.get_value(torch.from_numpy(buf.obs).to(device))
+            with torch.amp.autocast(
+                device_type=device.type, dtype=amp_dt, enabled=(amp_dt is not None)
+            ):
+                if trunc_records:
+                    fobs_list = [rec[2] for rec in trunc_records]
+                    all_v_obs = np.concatenate([buf.obs, *fobs_list], axis=0)
+                    all_vals = model.get_value(torch.from_numpy(all_v_obs).to(device)).float()
+                    next_value = all_vals[: cfg.num_envs]
+                    fvals_np = all_vals[cfg.num_envs :].cpu().numpy()
+                    cursor = 0
+                    for t_idx, env_idxs, _ in trunc_records:
+                        k = env_idxs.size
+                        rew_cpu[t_idx, env_idxs] += cfg.gamma * fvals_np[cursor : cursor + k]
+                        cursor += k
+                else:
+                    next_value = model.get_value(torch.from_numpy(buf.obs).to(device)).float()
 
             rew_buf = torch.from_numpy(rew_cpu).to(device)
             done_buf = torch.from_numpy(done_cpu).to(device)
@@ -1003,8 +1146,14 @@ def train_ppo(cfg: PPOConfig) -> tuple[ActorCriticModel, EvalMetrics]:
             epoch_mb = 0
             for start in range(0, batch_size, minibatch_size):
                 mb_idx = perm[start : start + minibatch_size]
-                _, new_logprob, entropy, new_value = model.act_and_value(
-                    b_obs[mb_idx], b_masks[mb_idx], action=b_actions[mb_idx]
+                if mark_cudagraph_step:
+                    torch.compiler.cudagraph_mark_step_begin()
+                with torch.amp.autocast(
+                    device_type=device.type, dtype=amp_dt, enabled=(amp_dt is not None)
+                ):
+                    mb_logits, mb_raw_val = train_fn(b_obs[mb_idx])
+                _, new_logprob, entropy, new_value = _act_and_value_from_logits(
+                    mb_logits, mb_raw_val, b_masks[mb_idx], action=b_actions[mb_idx]
                 )
                 log_ratio = new_logprob - b_logprobs[mb_idx]
                 ratio = log_ratio.exp()
@@ -1035,9 +1184,16 @@ def train_ppo(cfg: PPOConfig) -> tuple[ActorCriticModel, EvalMetrics]:
                 loss = pg_loss - ent_coef * ent_loss + cfg.vf_coef * v_loss
 
                 optimizer.zero_grad(set_to_none=True)
-                loss.backward()
-                nn.utils.clip_grad_norm_(model.parameters(), cfg.max_grad_norm)
-                optimizer.step()
+                if use_scaler:
+                    scaler.scale(loss).backward()
+                    scaler.unscale_(optimizer)
+                    nn.utils.clip_grad_norm_(model.parameters(), cfg.max_grad_norm)
+                    scaler.step(optimizer)
+                    scaler.update()
+                else:
+                    loss.backward()
+                    nn.utils.clip_grad_norm_(model.parameters(), cfg.max_grad_norm)
+                    optimizer.step()
 
                 pg_loss_acc += pg_loss.item()
                 v_loss_acc += v_loss.item()
@@ -1109,14 +1265,14 @@ def train_ppo(cfg: PPOConfig) -> tuple[ActorCriticModel, EvalMetrics]:
             with metrics_file.open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps(rec) + "\n")
 
-            save_checkpoint(save_dir / "latest.pt", model, optimizer, cfg, global_step, em)
+            save_checkpoint(save_dir / "latest.pt", model, optimizer, cfg, global_step, em, scaler)
             score = em.mean_return
             if best_state_dict is None or score > best_score:
                 best_score = score
                 best_state_dict = {
                     k: v.detach().cpu().clone() for k, v in model.state_dict().items()
                 }
-                save_checkpoint(save_dir / "best.pt", model, optimizer, cfg, global_step, em)
+                save_checkpoint(save_dir / "best.pt", model, optimizer, cfg, global_step, em, scaler)
 
     # Restore best checkpoint and evaluate once on held-out `final_eval_seed` (Finding #4)
     if best_state_dict is not None:
@@ -1166,6 +1322,19 @@ def main() -> None:
     parser.add_argument("--eval-episodes", type=int, default=500)
     parser.add_argument("--final-eval-episodes", type=int, default=1000)
     parser.add_argument("--device", type=str, default="auto")
+    parser.add_argument(
+        "--amp-dtype",
+        type=str,
+        default="none",
+        choices=("none", "auto", "fp16", "bf16"),
+    )
+    parser.add_argument("--compile", action="store_true", help="Enable torch.compile()")
+    parser.add_argument(
+        "--compile-mode",
+        type=str,
+        default="default",
+        choices=("default", "reduce-overhead", "max-autotune-no-cudagraphs"),
+    )
     parser.add_argument("--num-threads", type=int, default=None)
     parser.add_argument("--load-checkpoint", type=str, default=None)
     parser.add_argument("--resume", action="store_true")
@@ -1195,6 +1364,9 @@ def main() -> None:
         eval_episodes=args.eval_episodes,
         final_eval_episodes=args.final_eval_episodes,
         device=args.device,
+        amp_dtype=args.amp_dtype,
+        compile_model=args.compile,
+        compile_mode=args.compile_mode,
         num_threads=args.num_threads,
         load_checkpoint=args.load_checkpoint,
         resume=args.resume,

@@ -476,3 +476,58 @@ def test_deepsets_permutation_equivariance_and_training(tmp_path: Path):
         DeepSetsActorCritic(hidden_dim=0, num_blocks=2, glass_dim=32)
     with pytest.raises(ValueError):
         DeepSetsActorCritic(hidden_dim=64, num_blocks=-1, glass_dim=32)
+
+    # AMP resolver, compile_mode validation, CPU bf16 autocast smoke, and cross-device fused resume
+    from training.ppo import resolve_amp_dtype
+
+    assert resolve_amp_dtype("none", torch.device("cpu")) is None
+    assert resolve_amp_dtype("auto", torch.device("cpu")) is None
+    assert resolve_amp_dtype("bf16", torch.device("cpu")) is torch.bfloat16
+    with pytest.raises(ValueError):
+        resolve_amp_dtype("fp16", torch.device("cpu"))
+    with pytest.raises(ValueError):
+        resolve_amp_dtype("bf16", torch.device("mps"))
+    with pytest.raises(ValueError):
+        resolve_amp_dtype("fp8", torch.device("cpu"))
+    with pytest.raises(ValueError, match="compile_mode"):
+        train_ppo(
+            PPOConfig(
+                preset="stage1_basic",
+                total_timesteps=1024,
+                num_envs=16,
+                num_steps=32,
+                compile_mode="invalid_mode",
+                save_dir=str(tmp_path / "bad_compile_mode"),
+            )
+        )
+
+    # Simulate resuming a CUDA-saved (`fused=True`) checkpoint on CPU with bf16 autocast
+    fused_ckpt_path = tmp_path / "ds_fused_sim.pt"
+    raw_ckpt = torch.load(ckpt, map_location="cpu", weights_only=True)
+    for pg in raw_ckpt["optimizer_state_dict"]["param_groups"]:
+        pg["fused"] = True
+    torch.save(raw_ckpt, fused_ckpt_path)
+
+    train_ppo(
+        PPOConfig(
+            preset="stage1_basic",
+            arch_type="deepsets",
+            total_timesteps=1024,
+            num_envs=32,
+            num_steps=32,
+            num_minibatches=4,
+            update_epochs=1,
+            hidden_dim=64,
+            num_blocks=2,
+            glass_dim=32,
+            eval_interval_updates=1,
+            eval_episodes=8,
+            final_eval_episodes=8,
+            eval_num_envs=8,
+            device="cpu",
+            amp_dtype="bf16",
+            load_checkpoint=str(fused_ckpt_path),
+            resume=True,
+            save_dir=str(tmp_path / "ds_bf16_resume"),
+        )
+    )

@@ -21,8 +21,28 @@ pub fn reset(cfg: &GameConfig, seed: u64) -> GameState {
         }
     }
 
+    let player_limit = if cfg.match_rules.player_limit_min > 0 {
+        rng.gen_range_i32_inclusive(
+            cfg.match_rules.player_limit_min,
+            cfg.match_rules.player_limit_max,
+        )
+    } else {
+        cfg.match_rules.player_limit
+    };
     let femme_limit = if cfg.showdown.enabled {
         cfg.showdown.femme_limit_for_round(1)
+    } else if cfg.match_rules.femme_limit_min > 0 {
+        if cfg.match_rules.femme_limit_log_uniform {
+            rng.gen_log_uniform_i32_inclusive(
+                cfg.match_rules.femme_limit_min,
+                cfg.match_rules.femme_limit_max,
+            )
+        } else {
+            rng.gen_range_i32_inclusive(
+                cfg.match_rules.femme_limit_min,
+                cfg.match_rules.femme_limit_max,
+            )
+        }
     } else {
         cfg.match_rules.femme_limit
     };
@@ -43,7 +63,8 @@ pub fn reset(cfg: &GameConfig, seed: u64) -> GameState {
         round: 1,
         lives: initial_lives,
         player_intox: 0,
-        player_limit: cfg.match_rules.player_limit,
+        player_limit,
+        initial_player_limit: player_limit,
         femme_intox: 0,
         femme_limit,
         coins: cfg.match_rules.initial_coins.clamp(0, cfg.match_rules.max_coins),
@@ -1032,7 +1053,7 @@ fn advance_to_next_turn(state: &mut GameState, cfg: &GameConfig) {
 fn clear_round_transient_state(state: &mut GameState, cfg: &GameConfig) {
     state.player_intox = 0;
     if cfg.showdown.reset_player_limit_each_round {
-        state.player_limit = cfg.match_rules.player_limit;
+        state.player_limit = state.initial_player_limit;
     }
     state.femme_intox = 0;
     state.femme_drink_counter = 0;

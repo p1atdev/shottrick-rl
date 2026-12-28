@@ -49,6 +49,8 @@ pub struct GameState {
 
     pub player_intox: i32,
     pub player_limit: i32,
+    /// Episode-start `player_limit` (preserving DR-sampled value for `reset_player_limit_each_round`).
+    pub initial_player_limit: i32,
     pub femme_intox: i32,
     pub femme_limit: i32,
 

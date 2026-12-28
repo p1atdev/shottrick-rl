@@ -21,6 +21,16 @@ pub enum FemmeAiMode {
 pub struct MatchRulesConfig {
     pub player_limit: i32,
     pub femme_limit: i32,
+    #[serde(default)]
+    pub player_limit_min: i32,
+    #[serde(default)]
+    pub player_limit_max: i32,
+    #[serde(default)]
+    pub femme_limit_min: i32,
+    #[serde(default)]
+    pub femme_limit_max: i32,
+    #[serde(default)]
+    pub femme_limit_log_uniform: bool,
     pub initial_coins: i32,
     pub max_coins: i32,
     pub initial_hand_size: u8,
@@ -236,6 +246,11 @@ pub struct GameConfig {
 struct MatchRulesOverride {
     player_limit: Option<i32>,
     femme_limit: Option<i32>,
+    player_limit_min: Option<i32>,
+    player_limit_max: Option<i32>,
+    femme_limit_min: Option<i32>,
+    femme_limit_max: Option<i32>,
+    femme_limit_log_uniform: Option<bool>,
     initial_coins: Option<i32>,
     max_coins: Option<i32>,
     initial_hand_size: Option<u8>,
@@ -412,6 +427,11 @@ pub const PRESET_NAMES: &[&str] = &[
     "stage2_full_tricks",
     "stage3_full_battle",
     "stage4_99_showdowns",
+    "early_battle",
+    "straight_final",
+    "strong_final",
+    "showdown_r99",
+    "asymmetric_dr",
 ];
 
 impl Default for GameConfig {
@@ -467,6 +487,11 @@ impl GameConfig {
             }
             set_opt!(player_limit);
             set_opt!(femme_limit);
+            set_opt!(player_limit_min);
+            set_opt!(player_limit_max);
+            set_opt!(femme_limit_min);
+            set_opt!(femme_limit_max);
+            set_opt!(femme_limit_log_uniform);
             set_opt!(initial_coins);
             set_opt!(max_coins);
             set_opt!(initial_hand_size);
@@ -666,6 +691,20 @@ impl GameConfig {
         }
         if m.femme_limit <= 0 {
             return Err("femme_limit must be > 0".into());
+        }
+        for (min_name, max_name, lo, hi) in [
+            ("player_limit_min", "player_limit_max", m.player_limit_min, m.player_limit_max),
+            ("femme_limit_min", "femme_limit_max", m.femme_limit_min, m.femme_limit_max),
+        ] {
+            if lo < 0 || hi < 0 {
+                return Err(format!("{min_name} and {max_name} must be >= 0"));
+            }
+            if (lo == 0) != (hi == 0) {
+                return Err(format!("{min_name} and {max_name} must either both be 0 or both be > 0"));
+            }
+            if lo > 0 && lo > hi {
+                return Err(format!("{min_name} ({lo}) must be <= {max_name} ({hi})"));
+            }
         }
         if m.max_coins < 0 || m.initial_coins < 0 {
             return Err("max_coins and initial_coins must be >= 0".into());

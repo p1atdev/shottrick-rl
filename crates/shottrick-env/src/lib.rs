@@ -11,8 +11,8 @@ pub use vec_env::{StepBatchOut, VecEnv};
 mod tests {
     use super::*;
     use shottrick_core::{
-        Action, BottleKind, FemmeTrick, GameConfig, NUM_ACTIONS, Outcome, Phase, RngState,
-        TrickKind, action_mask, reset, step,
+        Action, BottleKind, FemmeTrick, GameConfig, NUM_ACTIONS, Outcome, PRESET_NAMES, Phase,
+        RngState, TrickKind, action_mask, reset, step,
     };
 
     fn pick_legal(mask: &[bool], rng: &mut RngState) -> usize {
@@ -31,12 +31,7 @@ mod tests {
     #[test]
     fn observations_are_always_finite_across_all_presets() {
         let mut actor_rng = RngState::seed_from_u64(0x1234_5678);
-        for preset in [
-            "stage1_basic",
-            "stage2_full_tricks",
-            "stage3_full_battle",
-            "stage4_99_showdowns",
-        ] {
+        for &preset in PRESET_NAMES {
             let cfg = GameConfig::preset(preset).unwrap();
             let num_envs = 16;
             let mut env = VecEnv::new(cfg, num_envs, 42, true).unwrap();

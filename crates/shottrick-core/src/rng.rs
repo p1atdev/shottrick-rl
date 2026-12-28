@@ -69,25 +69,57 @@ impl RngState {
 
     /// Unbiased uniform integer in `0..upper` (requires `upper > 0`).
     #[inline]
-    pub fn gen_range_usize(&mut self, upper: usize) -> usize {
+    pub fn gen_range_u64(&mut self, upper: u64) -> u64 {
         debug_assert!(upper > 0);
         if upper <= 1 {
             return 0;
         }
-        let u = upper as u64;
         // Lemire's fast nearly-divisionless unbiased range reduction.
         let mut x = self.next_u64();
-        let mut m = (x as u128) * (u as u128);
+        let mut m = (x as u128) * (upper as u128);
         let mut l = m as u64;
-        if l < u {
-            let threshold = u.wrapping_neg() % u;
+        if l < upper {
+            let threshold = upper.wrapping_neg() % upper;
             while l < threshold {
                 x = self.next_u64();
-                m = (x as u128) * (u as u128);
+                m = (x as u128) * (upper as u128);
                 l = m as u64;
             }
         }
-        (m >> 64) as usize
+        (m >> 64) as u64
+    }
+
+    /// Unbiased uniform integer in `0..upper` (requires `upper > 0`).
+    #[inline]
+    pub fn gen_range_usize(&mut self, upper: usize) -> usize {
+        self.gen_range_u64(upper as u64) as usize
+    }
+
+    /// Unbiased uniform integer in `min..=max` (requires `min <= max`).
+    #[inline]
+    pub fn gen_range_i32_inclusive(&mut self, min: i32, max: i32) -> i32 {
+        debug_assert!(min <= max);
+        if min >= max {
+            return min;
+        }
+        let span = (max as i64 - min as i64) as u64 + 1;
+        let offset = self.gen_range_u64(span);
+        (min as i64 + offset as i64) as i32
+    }
+
+    /// Log-uniform integer in `min..=max` (requires `1 <= min <= max`),
+    /// using half-integer endpoint padding so endpoints receive full bucket width.
+    #[inline]
+    pub fn gen_log_uniform_i32_inclusive(&mut self, min: i32, max: i32) -> i32 {
+        debug_assert!(min >= 1 && min <= max);
+        if min >= max {
+            return min;
+        }
+        let u01 = ((self.next_u64() >> 11) as f64) * (1.0 / ((1u64 << 53) as f64));
+        let lo = ((min as f64) - 0.5).max(0.5).ln();
+        let hi = ((max as f64) + 0.5).ln();
+        let sampled = (lo + u01 * (hi - lo)).exp().round() as i64;
+        sampled.clamp(min as i64, max as i64) as i32
     }
 
     /// Fisher-Yates shuffle for a small mutable slice.

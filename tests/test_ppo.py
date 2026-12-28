@@ -17,6 +17,7 @@ from training import (
     evaluate_policy,
     train_ppo,
 )
+from training.train_asymmetric import BENCHMARK_PRESETS, run_asymmetric_training
 from training.train_curriculum import run_curriculum
 
 
@@ -166,6 +167,35 @@ def test_ppo_smoke_training_exact_checkpoint_roundtrip_and_curriculum_handoff(tm
     )
     # 2 active stages * (3 baselines + 1 PPO) = 8 rows
     assert len(rows) == 8
+
+    # Asymmetric DR runner smoke test + missing compare_checkpoint error check
+    with pytest.raises(FileNotFoundError):
+        run_asymmetric_training(
+            save_dir=tmp_path / "asym_missing",
+            compare_checkpoint=str(tmp_path / "does_not_exist.pt"),
+            total_timesteps=1024,
+            num_envs=16,
+            num_steps=32,
+            hidden_dim=32,
+            num_blocks=1,
+            device="cpu",
+            val_episodes=8,
+            final_eval_episodes=8,
+        )
+
+    asym_rows = run_asymmetric_training(
+        save_dir=tmp_path / "asym_ok",
+        total_timesteps=1024,
+        num_envs=16,
+        num_steps=32,
+        hidden_dim=32,
+        num_blocks=1,
+        device="cpu",
+        val_episodes=8,
+        final_eval_episodes=8,
+    )
+    # 6 benchmark presets * (3 baselines + 1 PPO) = 24 rows
+    assert len(asym_rows) == len(BENCHMARK_PRESETS) * 4
 
     # MPS parity check if available
     if torch.backends.mps.is_available():

@@ -5,7 +5,7 @@
 ## Highlights
 - **Zero-Allocation Deterministic Rust Core (`shottrick-core`)**:
   - Inline `Copy` `Xoshiro256++` PRNG (`GameState` < 256 bytes, bit-identical across threads & platforms).
-  - Full core battle rules: all 11 drinks (including dynamic `Astaquila`), all 10 Intoxication Tricks (`Lv1–Lv4` dynamic threshold scaling), `Devil's Liver` & `Bad Buzz` passives, all 15 Femme Tricks (up to 2 simultaneous), coin economy & rerolls, and **99 Showdowns** multi-round mode (candles, HP scaling `30 → 400`, 5/10-round coin skips).
+  - Full core battle rules: all 11 drinks (including dynamic `Astaquila`), all 10 Intoxication Tricks (`Lv1–Lv4` dynamic threshold scaling), `Devil's Liver` & `Bad Buzz` passives, all 15 Femme Tricks (up to 2 simultaneous), coin economy & rerolls, and **99 Showdowns** multi-round mode (candles, HP scaling `30 → 387`, 5/10-round coin skips).
   - Single-thread throughput: **~5.7M steps/sec**.
 - **Parallel Vectorized RL Environment (`shottrick-env` + `shottrick-py`)**:
   - `OBS_DIM = 134` Markov observation vector with exact Bayesian posterior `U_pool` tracking (`Check` + `Heaven & Hell` safe) and zero hidden-information leakage.
@@ -82,6 +82,13 @@ cargo run --release --bin shottrick-vec-bench -- 512 10000 stage3_full_battle
 # Train 3-stage curriculum Maskable PPO (Stage 1 -> Stage 2 -> Stage 3)
 .venv/bin/python -m training.train_curriculum --save-root runs/curriculum_v1
 
+# Train generalist asymmetric-limit DR PPO (`player_limit` 15..50 x `femme_limit` 15..387 log-uniform)
+.venv/bin/python -m training.train_asymmetric \
+  --save-dir runs/asymmetric_dr_v1 \
+  --load-checkpoint runs/curriculum_v1/stage3_full_battle/best.pt \
+  --compare-checkpoint runs/curriculum_v1/stage3_full_battle/best.pt \
+  --total-timesteps 6000000
+
 # Fine-tune on 99 Showdowns from a Stage 3 checkpoint
 .venv/bin/python -m training.ppo --preset stage4_99_showdowns --load-checkpoint runs/curriculum_v1/stage3_full_battle/best.pt --total-timesteps 4000000
 
@@ -104,9 +111,21 @@ cargo run --release --bin shottrick-vec-bench -- 512 10000 stage3_full_battle
 | `stage3_full_battle` | `random` | 20.1% | 72.7% | 7.2% | 3.7% | -0.548 | 1.0 |
 | `stage3_full_battle` | `combo_heuristic` | 59.4% | 35.8% | 4.8% | 16.9% | +0.261 | 1.0 |
 | `stage3_full_battle` | **`ppo_s3_det`** | **94.4%** | **3.5%** | 2.1% | **60.4%** | **+1.021** | 1.0 |
-| `stage4_99_showdowns` | `random` | 0.0% | 100.0% | 0.0% | 0.0% | -1.564 | 4.3 |
-| `stage4_99_showdowns` | `safe_greedy` | 0.0% | 100.0% | 0.0% | 0.0% | -1.463 | 6.3 |
-| `stage4_99_showdowns` | `combo_heuristic` | 0.0% | 100.0% | 0.0% | 0.0% | -1.189 | 7.9 |
+| `stage4_99_showdowns` | `random` | 0.0% | 100.0% | 0.0% | 0.0% | -1.582 | 4.1 |
+| `stage4_99_showdowns` | `safe_greedy` | 0.0% | 100.0% | 0.0% | 0.0% | -1.489 | 5.9 |
+| `stage4_99_showdowns` | `combo_heuristic` | 0.0% | 100.0% | 0.0% | 0.0% | -1.240 | 7.3 |
+
+### Asymmetric Limit Domain-Randomization Benchmark (Held-Out Test Seed `200000`, 1,000 Episodes)
+`asymmetric_dr` randomizes `player_limit ∈ [15, 50]` and `femme_limit ∈ [15, 387]` (log-uniform) per episode so a single generalist PPO policy (`ppo_dr_det`, 6M steps warm-started from `ppo_s3_det`) adapts across early-game, Straight/Strong final battles, and Round 99:
+
+| Preset (Player vs Femme Limit) | `combo_heuristic` | `ppo_s3_det` (50 vs 60) | **`ppo_dr_det` (Asymmetric DR)** |
+|---|---:|---:|---:|
+| `early_battle` (15 vs 15) | 77.0% | 72.4% | **81.9%** |
+| `stage3_full_battle` (50 vs 60) | 59.4% | 94.4% | **96.0%** |
+| `straight_final` (34 vs 168) | 0.2% | 1.4% | **13.3%** |
+| `strong_final` (34 vs 252) | 0.1% | 0.0% | **4.5%** |
+| `showdown_r99` (34 vs 387) | 0.0% | 0.0% | **0.3%** |
+| `asymmetric_dr` (15..50 vs 15..387) | 30.5% | 39.3% | **48.7%** |
 
 ## Tuning Rules Against Steam Ver 1.0.2
 All rule constants (card probabilities, coin costs, drink weights, 99 Showdowns curve, edge-case flags) are externalized in [specs/default_config.toml](specs/default_config.toml) and documented in [specs/rules.md](specs/rules.md).

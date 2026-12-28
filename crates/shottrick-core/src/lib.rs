@@ -42,12 +42,7 @@ mod tests {
         let default_cfg = GameConfig::default();
         assert_eq!(default_cfg.match_rules.player_limit, 50);
 
-        for name in [
-            "stage1_basic",
-            "stage2_full_tricks",
-            "stage3_full_battle",
-            "stage4_99_showdowns",
-        ] {
+        for &name in PRESET_NAMES {
             let cfg = GameConfig::preset(name).unwrap_or_else(|e| panic!("{name}: {e}"));
             cfg.validate().unwrap();
         }
@@ -98,13 +93,7 @@ mod tests {
     #[test]
     fn fuzz_all_presets_no_deadlocks_or_panics() {
         let mut actor_rng = RngState::seed_from_u64(0xCAFE_BABE);
-        for preset in [
-            None,
-            Some("stage1_basic"),
-            Some("stage2_full_tricks"),
-            Some("stage3_full_battle"),
-            Some("stage4_99_showdowns"),
-        ] {
+        for preset in std::iter::once(None).chain(PRESET_NAMES.iter().copied().map(Some)) {
             let mut cfg = match preset {
                 None => GameConfig::default(),
                 Some(p) => GameConfig::preset(p).unwrap(),
@@ -643,7 +632,7 @@ mod tests {
         cfg.match_rules.auto_skip_trivial_phases = false;
         assert!(cfg.showdown.enabled);
         assert_eq!(cfg.showdown.femme_limit_for_round(1), 30);
-        assert_eq!(cfg.showdown.femme_limit_for_round(99), 400);
+        assert_eq!(cfg.showdown.femme_limit_for_round(99), 387);
 
         let mut st = reset(&cfg, 10);
         assert_eq!(st.round, 1);
@@ -685,8 +674,8 @@ mod tests {
 
         // 3. Winning Round 99 terminates the run with Outcome::Win!
         st.round = 99;
-        st.femme_limit = 400;
-        st.femme_intox = 398;
+        st.femme_limit = 387;
+        st.femme_intox = 385;
         st.phase = Phase::PickOneGlass;
         st.glasses[0].current_bottle = BottleKind::Water;
         st.glasses[1].current_bottle = BottleKind::Hellquila;
@@ -745,5 +734,111 @@ mod tests {
         assert!(!res_cool.terminated);
         assert_eq!(st3.lives, 1);
         assert_eq!(st3.player_intox, 0);
+    }
+
+    #[test]
+    fn asymmetric_domain_randomization_ranges_distribution_and_validation() {
+        let cfg = GameConfig::preset("asymmetric_dr").unwrap();
+        assert_eq!(cfg.match_rules.player_limit_min, 15);
+        assert_eq!(cfg.match_rules.player_limit_max, 50);
+        assert_eq!(cfg.match_rules.femme_limit_min, 15);
+        assert_eq!(cfg.match_rules.femme_limit_max, 387);
+        assert!(cfg.match_rules.femme_limit_log_uniform);
+
+        let mut p_min = i32::MAX;
+        let mut p_max = i32::MIN;
+        let mut f_min = i32::MAX;
+        let mut f_max = i32::MIN;
+        let mut low_band = 0usize; // 15..=60
+        let mut mid_band = 0usize; // 61..=180
+        let mut high_band = 0usize; // 181..=387
+
+        for ep in 0..2000u64 {
+            let st = reset(&cfg, ep + 1);
+            assert!((15..=50).contains(&st.player_limit));
+            assert!((15..=387).contains(&st.femme_limit));
+            p_min = p_min.min(st.player_limit);
+            p_max = p_max.max(st.player_limit);
+            f_min = f_min.min(st.femme_limit);
+            f_max = f_max.max(st.femme_limit);
+            if st.femme_limit <= 60 {
+                low_band += 1;
+            } else if st.femme_limit <= 180 {
+                mid_band += 1;
+            } else {
+                high_band += 1;
+            }
+        }
+        assert_eq!(p_min, 15);
+        assert_eq!(p_max, 50);
+        assert!(f_min <= 16, "expected lower tail near 15, got {f_min}");
+        assert!(f_max >= 370, "expected upper tail near 387, got {f_max}");
+        // Verify log-uniform can hit exact inclusive endpoints on a tight range
+        let mut rng_ep = RngState::seed_from_u64(42);
+        let mut hit_lo = false;
+        let mut hit_hi = false;
+        for _ in 0..500 {
+            let v = rng_ep.gen_log_uniform_i32_inclusive(15, 20);
+            assert!((15..=20).contains(&v));
+            hit_lo |= v == 15;
+            hit_hi |= v == 20;
+        }
+        assert!(hit_lo && hit_hi);
+        // Log-uniform over [15, 387]: ~43% low (15..=60), ~34% mid (61..=180), ~23% high (181..=387)
+        assert!(low_band > 650, "expected balanced low band, got {low_band}");
+        assert!(mid_band > 500, "expected balanced mid band, got {mid_band}");
+        assert!(high_band > 300, "expected balanced high band, got {high_band}");
+
+        // Determinism check for DR reset
+        assert_eq!(reset(&cfg, 9999), reset(&cfg, 9999));
+
+        // Validation rejects mismatched or inverted min/max
+        let mut bad = cfg.clone();
+        bad.match_rules.player_limit_min = 0;
+        assert!(bad.validate().is_err());
+
+        let mut bad2 = cfg.clone();
+        bad2.match_rules.femme_limit_min = 200;
+        bad2.match_rules.femme_limit_max = 100;
+        assert!(bad2.validate().is_err());
+
+        let mut bad3 = cfg.clone();
+        bad3.match_rules.player_limit_min = -5;
+        assert!(bad3.validate().is_err());
+
+        // Real-game fixed asymmetric presets check
+        let early = GameConfig::preset("early_battle").unwrap();
+        assert_eq!((early.match_rules.player_limit, early.match_rules.femme_limit), (15, 15));
+        let s_fin = GameConfig::preset("straight_final").unwrap();
+        assert_eq!((s_fin.match_rules.player_limit, s_fin.match_rules.femme_limit), (34, 168));
+        let h_fin = GameConfig::preset("strong_final").unwrap();
+        assert_eq!((h_fin.match_rules.player_limit, h_fin.match_rules.femme_limit), (34, 252));
+        let r99 = GameConfig::preset("showdown_r99").unwrap();
+        assert_eq!((r99.match_rules.player_limit, r99.match_rules.femme_limit), (34, 387));
+
+        // Showdown + reset_player_limit_each_round preserves episode's DR-sampled initial_player_limit
+        let mut sd_dr = GameConfig::preset("stage4_99_showdowns").unwrap();
+        sd_dr.match_rules.auto_skip_trivial_phases = false;
+        sd_dr.match_rules.player_limit = 50;
+        sd_dr.match_rules.player_limit_min = 20;
+        sd_dr.match_rules.player_limit_max = 30;
+        sd_dr.showdown.reset_player_limit_each_round = true;
+        let mut st_sd = reset(&sd_dr, 77);
+        let sampled = st_sd.initial_player_limit;
+        assert!((20..=30).contains(&sampled));
+        assert_eq!(st_sd.player_limit, sampled);
+        // Simulate CoolOff reduction then winning Round 1 -> Round 2 restores `sampled`, not fixed 50
+        st_sd.player_limit = sampled - 5;
+        st_sd.phase = Phase::PickOneGlass;
+        st_sd.femme_intox = st_sd.femme_limit - 1;
+        st_sd.glasses[0].current_bottle = BottleKind::Water;
+        st_sd.glasses[1].current_bottle = BottleKind::Hellquila;
+        st_sd.glasses[2].current_bottle = BottleKind::Hellquila;
+        step(&mut st_sd, &sd_dr, Action::PickGlass(0)).unwrap();
+        assert_eq!(st_sd.phase, Phase::RoundTransition);
+        assert_eq!(st_sd.player_limit, sampled);
+        step(&mut st_sd, &sd_dr, Action::NextRound).unwrap();
+        assert_eq!(st_sd.round, 2);
+        assert_eq!(st_sd.player_limit, sampled);
     }
 }

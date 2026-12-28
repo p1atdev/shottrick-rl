@@ -33,6 +33,18 @@ def test_constants_and_presets():
     assert len(shottrick.TRICK_NAMES) == 10
     assert len(shottrick.FEMME_TRICK_NAMES) == 15
     assert len(shottrick.BOTTLE_NAMES) == 11
+    for expected in (
+        "stage1_basic",
+        "stage2_full_tricks",
+        "stage3_full_battle",
+        "stage4_99_showdowns",
+        "early_battle",
+        "straight_final",
+        "strong_final",
+        "showdown_r99",
+        "asymmetric_dr",
+    ):
+        assert expected in PRESETS
     for p in PRESETS:
         env = ShotTrickVecEnv(num_envs=4, seed=1, preset=p)
         obs, masks = env.reset(seed=1)
@@ -40,6 +52,17 @@ def test_constants_and_presets():
         assert masks.shape == (4, NUM_ACTIONS)
         assert np.all(np.isfinite(obs))
         assert np.all(masks.any(axis=1))
+
+    # Verify asymmetric_dr actually randomizes player_limit (obs[9]*100) and femme_limit (obs[13]*100)
+    dr_env = ShotTrickVecEnv(num_envs=128, seed=7, preset="asymmetric_dr")
+    dr_obs, _ = dr_env.reset(seed=7)
+    p_lims = np.rint(dr_obs[:, 9] * 100.0).astype(np.int64)
+    f_lims = np.rint(dr_obs[:, 13] * 100.0).astype(np.int64)
+    assert int(p_lims.min()) >= 15 and int(p_lims.max()) <= 50
+    assert int(f_lims.min()) >= 15 and int(f_lims.max()) <= 387
+    assert len(np.unique(p_lims)) >= 10
+    assert len(np.unique(f_lims)) >= 25
+    assert np.any(f_lims <= 40) and np.any(f_lims >= 250)
 
 
 def test_vec_env_step_and_step_into_exact_equivalence_and_threads():

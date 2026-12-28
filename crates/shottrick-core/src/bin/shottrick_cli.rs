@@ -4,8 +4,9 @@ use std::io::{self, Write};
 use std::time::Instant;
 
 use shottrick_core::{
-    Action, FemmeTrick, GameConfig, GameState, NUM_ACTIONS, NUM_GLASSES, Outcome, Phase, RngState,
-    TrickKind, action_mask, effective_abv_for, effective_trick_level, reset, step_id,
+    Action, FemmeTrick, GameConfig, GameState, NUM_ACTIONS, NUM_GLASSES, Outcome, PRESET_NAMES,
+    Phase, RngState, TrickKind, action_mask, effective_abv_for, effective_trick_level, reset,
+    step_id,
 };
 
 fn main() {
@@ -93,10 +94,11 @@ fn main() {
 }
 
 fn print_help() {
+    let presets = PRESET_NAMES.join("|");
     println!(
         "shottrick-cli — PUKEY GODDESS SHOT TRICK Engine CLI\n\
          Usage:\n\
-         \tshottrick-cli [--preset stage1_basic|stage2_full_tricks|stage3_full_battle|stage4_99_showdowns] [--config path] [--seed N]\n\
+         \tshottrick-cli [--preset {presets}] [--config path] [--seed N]\n\
          \tshottrick-cli --bench [NUM_STEPS] [--preset ...]\n"
     );
 }

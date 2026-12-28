@@ -5,6 +5,13 @@
 [match_rules]
 player_limit = 50
 femme_limit = 50
+# Optional per-episode domain randomization ranges (`0` disables randomization and uses the fixed limit above).
+# Note: When `[showdown] enabled = true`, `showdown.femme_limit_start..femme_limit_end` takes precedence over `femme_limit_min/max`.
+player_limit_min = 0
+player_limit_max = 0
+femme_limit_min = 0
+femme_limit_max = 0
+femme_limit_log_uniform = false
 initial_coins = 100
 max_coins = 999
 initial_hand_size = 2
@@ -126,7 +133,7 @@ enabled = false
 total_rounds = 99
 initial_lives = 3                     # Candles (LEVEL 10+) [Verified]
 femme_limit_start = 30
-femme_limit_end = 400                 # Scales toward ~400 by Round 99 [Verified]
+femme_limit_end = 387                 # Scales toward 387 by Round 99 [Verified]
 skip_5_cost = 400                     # [Verified]
 skip_10_cost = 800                    # [Verified]
 round_progress_reward = 0.05
@@ -177,3 +184,59 @@ max_active_tricks = 2
 
 [presets.stage4_99_showdowns.showdown]
 enabled = true
+
+# --- Real-Game Progression & Asymmetric Domain-Randomization Presets ---
+
+[presets.early_battle.match_rules]
+player_limit = 15
+femme_limit = 15
+initial_hand_size = 1
+
+[presets.early_battle.femme]
+tricks_enabled = true
+max_active_tricks = 1
+
+[presets.straight_final.match_rules]
+player_limit = 34
+femme_limit = 168
+max_turns = 200
+max_steps_per_episode = 2000
+
+[presets.straight_final.femme]
+tricks_enabled = true
+max_active_tricks = 2
+
+[presets.strong_final.match_rules]
+player_limit = 34
+femme_limit = 252
+max_turns = 200
+max_steps_per_episode = 2000
+
+[presets.strong_final.femme]
+tricks_enabled = true
+max_active_tricks = 2
+
+[presets.showdown_r99.match_rules]
+player_limit = 34
+femme_limit = 387
+max_turns = 250
+max_steps_per_episode = 2500
+
+[presets.showdown_r99.femme]
+tricks_enabled = true
+max_active_tricks = 2
+
+[presets.asymmetric_dr.match_rules]
+player_limit = 34
+femme_limit = 168
+player_limit_min = 15
+player_limit_max = 50
+femme_limit_min = 15
+femme_limit_max = 387
+femme_limit_log_uniform = true
+max_turns = 250
+max_steps_per_episode = 2500
+
+[presets.asymmetric_dr.femme]
+tricks_enabled = true
+max_active_tricks = 2

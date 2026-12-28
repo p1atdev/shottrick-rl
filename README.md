@@ -119,16 +119,22 @@ cargo run --release --bin shottrick-vec-bench -- 512 10000 stage3_full_battle
 | `stage4_99_showdowns` | `combo_heuristic` | 0.0% | 100.0% | 0.0% | 0.0% | -1.240 | 7.3 |
 
 ### Asymmetric Limit Domain-Randomization Benchmark (Held-Out Test Seed `200000`, 1,000 Episodes)
-`asymmetric_dr` randomizes `player_limit ∈ [15, 50]` and `femme_limit ∈ [15, 387]` (log-uniform) per episode so a single generalist PPO policy (`ppo_dr_det`, 6M steps warm-started from `ppo_s3_det`) adapts across early-game, Straight/Strong final battles, and Round 99:
+`asymmetric_dr` randomizes `player_limit ∈ [15, 50]` and `femme_limit ∈ [15, 387]` (log-uniform) per episode so a single generalist PPO policy adapts across early-game, Straight/Strong final battles, and Round 99:
 
-| Preset (Player vs Femme Limit) | `combo_heuristic` | `ppo_s3_det` (50 vs 60) | **`ppo_dr_det` (Asymmetric DR)** |
-|---|---:|---:|---:|
-| `early_battle` (15 vs 15) | 77.0% | 72.4% | **81.9%** |
-| `stage3_full_battle` (50 vs 60) | 59.4% | 94.4% | **96.0%** |
-| `straight_final` (34 vs 168) | 0.2% | 1.4% | **13.3%** |
-| `strong_final` (34 vs 252) | 0.1% | 0.0% | **4.5%** |
-| `showdown_r99` (34 vs 387) | 0.0% | 0.0% | **0.3%** |
-| `asymmetric_dr` (15..50 vs 15..387) | 30.5% | 39.3% | **48.7%** |
+| Preset (Player vs Femme Limit) | `combo_heuristic` | `ppo_s3_det` (50 vs 60) | `ppo_dr` (6M) | **`ppo_dr` (26M)** |
+|---|---:|---:|---:|---:|
+| `early_battle` (15 vs 15) | 77.0% | 72.4% | 81.9% | **85.1%** |
+| `stage3_full_battle` (50 vs 60) | 59.4% | 94.4% | 96.0% | **97.7%** (OK 66.6%) |
+| `straight_final` (34 vs 168) | 0.2% | 1.4% | 13.3% | **17.8%** |
+| `strong_final` (34 vs 252) | 0.1% | 0.0% | 4.5% | **8.5%** |
+| `showdown_r99` (34 vs 387) | 0.0% | 0.0% | 0.3% | **0.6%** |
+| `asymmetric_dr` (15..50 vs 15..387) | 30.5% | 39.3% | 48.7% | **51.8%** |
+
+### Architecture A/B: Residual MLP vs Permutation-Equivariant Entity Transformer (Scratch 2M Steps, `seed=42`, CPU)
+| Architecture | Params | CPU SPS | `early_battle` | `stage3_full_battle` | `straight_final` | `strong_final` | `asymmetric_dr` |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Residual MLP (`hidden=256, blocks=2`) | 445k | **37,200** | **78.1%** | **87.4%** | 2.6% | 0.2% | 37.0% |
+| Entity Transformer (`d=128, blocks=2, heads=4`) | 497k | 2,272 | 76.3% | 85.3% | **4.0%** | **0.9%** | **39.7%** |
 
 ## Tuning Rules Against Steam Ver 1.0.2
 All rule constants (card probabilities, coin costs, drink weights, 99 Showdowns curve, edge-case flags) are externalized in [specs/default_config.toml](specs/default_config.toml) and documented in [specs/rules.md](specs/rules.md).

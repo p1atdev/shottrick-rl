@@ -34,8 +34,11 @@ def run_asymmetric_training(
     lr_end: float = 1.5e-5,
     ent_coef_start: float = 0.025,
     ent_coef_end: float = 0.002,
+    arch_type: str = "mlp",
     hidden_dim: int = 256,
     num_blocks: int = 2,
+    num_heads: int = 4,
+    policy_name: str = "ppo_dr_det",
     device: str = "auto",
     num_threads: int | None = None,
     seed: int = 42,
@@ -73,8 +76,10 @@ def run_asymmetric_training(
         lr_end=lr_end,
         ent_coef_start=ent_coef_start,
         ent_coef_end=ent_coef_end,
+        arch_type=arch_type,
         hidden_dim=hidden_dim,
         num_blocks=num_blocks,
+        num_heads=num_heads,
         seed=seed,
         eval_interval_updates=max(1, est_updates // 8),
         eval_episodes=val_episodes,
@@ -94,7 +99,7 @@ def run_asymmetric_training(
         out_dir / "best.pt",
         device=device,
         deterministic=True,
-        name="ppo_dr_det",
+        name=policy_name,
     )
 
     policies = [
@@ -149,8 +154,16 @@ def main() -> None:
     parser.add_argument("--num-envs", type=int, default=256)
     parser.add_argument("--num-steps", type=int, default=128)
     parser.add_argument("--gamma", type=float, default=0.995)
+    parser.add_argument(
+        "--arch-type",
+        type=str,
+        default="mlp",
+        choices=("mlp", "entity_transformer"),
+    )
     parser.add_argument("--hidden-dim", type=int, default=256)
     parser.add_argument("--num-blocks", type=int, default=2)
+    parser.add_argument("--num-heads", type=int, default=4)
+    parser.add_argument("--policy-name", type=str, default="ppo_dr_det")
     parser.add_argument("--device", type=str, default="auto")
     parser.add_argument("--num-threads", type=int, default=None)
     parser.add_argument("--seed", type=int, default=42)
@@ -167,8 +180,11 @@ def main() -> None:
         num_envs=args.num_envs,
         num_steps=args.num_steps,
         gamma=args.gamma,
+        arch_type=args.arch_type,
         hidden_dim=args.hidden_dim,
         num_blocks=args.num_blocks,
+        num_heads=args.num_heads,
+        policy_name=args.policy_name,
         device=args.device,
         num_threads=args.num_threads,
         seed=args.seed,

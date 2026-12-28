@@ -18,9 +18,11 @@ if TYPE_CHECKING:
         format_metrics_table as format_metrics_table,
     )
     from training.ppo import (
+        EntityTransformerActorCritic as EntityTransformerActorCritic,
         MaskedActorCritic as MaskedActorCritic,
         PPOConfig as PPOConfig,
         PPOPolicy as PPOPolicy,
+        build_model as build_model,
         compute_gae as compute_gae,
         resolve_device as resolve_device,
         save_checkpoint as save_checkpoint,
@@ -31,12 +33,14 @@ __all__ = [
     "BASELINE_POLICIES",
     "BatchPolicy",
     "ComboHeuristicPolicy",
+    "EntityTransformerActorCritic",
     "EvalMetrics",
     "MaskedActorCritic",
     "PPOConfig",
     "PPOPolicy",
     "RandomPolicy",
     "SafeGreedyPolicy",
+    "build_model",
     "compute_gae",
     "evaluate_policy",
     "format_metrics_table",
@@ -62,9 +66,11 @@ def __getattr__(name: str):
 
         return getattr(eval_harness, name)
     if name in (
+        "EntityTransformerActorCritic",
         "MaskedActorCritic",
         "PPOConfig",
         "PPOPolicy",
+        "build_model",
         "compute_gae",
         "resolve_device",
         "save_checkpoint",

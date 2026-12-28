@@ -10,9 +10,11 @@ import torch
 
 from shottrick import NUM_ACTIONS, OBS_DIM
 from training import (
+    EntityTransformerActorCritic,
     MaskedActorCritic,
     PPOConfig,
     PPOPolicy,
+    build_model,
     compute_gae,
     evaluate_policy,
     train_ppo,
@@ -206,3 +208,141 @@ def test_ppo_smoke_training_exact_checkpoint_roundtrip_and_curriculum_handoff(tm
         a_cpu = loaded.act(obs, mask, np.random.default_rng(0))
         a_mps = loaded_mps.act(obs, mask, np.random.default_rng(0))
         np.testing.assert_array_equal(a_cpu, a_mps)
+
+
+def test_entity_transformer_permutation_equivariance_and_training(tmp_path: Path):
+    torch.manual_seed(0)
+    model = EntityTransformerActorCritic(hidden_dim=64, num_blocks=2, num_heads=4)
+    model.eval()
+
+    obs = torch.randn(4, OBS_DIM)
+    with torch.no_grad():
+        base_logits, base_val = model(obs)
+
+    # Check all 6 glass permutations pi in S_3:
+    # perm[new_g] = old_g means glass slot `new_g` receives old glass `old_g`.
+    pair_to_idx = {(0, 1): 0, (0, 2): 1, (1, 2): 2}
+    single_glass_bases = (5, 8, 11, 14, 24, 30)
+    for perm in (
+        (0, 1, 2),
+        (0, 2, 1),
+        (1, 0, 2),
+        (1, 2, 0),
+        (2, 0, 1),
+        (2, 1, 0),
+    ):
+        obs_p = obs.clone()
+        for new_g, old_g in enumerate(perm):
+            obs_p[:, 105 + new_g * 8 : 105 + (new_g + 1) * 8] = obs[
+                :, 105 + old_g * 8 : 105 + (old_g + 1) * 8
+            ]
+        with torch.no_grad():
+            p_logits, p_val = model(obs_p)
+
+        # Value must be strictly permutation-invariant
+        torch.testing.assert_close(p_val, base_val, atol=1e-5, rtol=1e-5)
+
+        # Build expected permuted action logits
+        expected = base_logits.clone()
+        for base in single_glass_bases:
+            for new_g, old_g in enumerate(perm):
+                expected[:, base + new_g] = base_logits[:, base + old_g]
+        for new_pair_idx, (a, b) in enumerate(((0, 1), (0, 2), (1, 2))):
+            oa, ob = perm[a], perm[b]
+            old_pair_idx = pair_to_idx[(min(oa, ob), max(oa, ob))]
+            expected[:, 27 + new_pair_idx] = base_logits[:, 27 + old_pair_idx]
+        torch.testing.assert_close(p_logits, expected, atol=1e-5, rtol=1e-5)
+
+    # Smoke train + checkpoint save/reload via PPOPolicy.from_checkpoint
+    cfg = PPOConfig(
+        preset="stage1_basic",
+        arch_type="entity_transformer",
+        total_timesteps=2048,
+        num_envs=32,
+        num_steps=32,
+        num_minibatches=4,
+        update_epochs=1,
+        hidden_dim=64,
+        num_blocks=2,
+        num_heads=4,
+        eval_interval_updates=1,
+        eval_episodes=16,
+        final_eval_episodes=16,
+        eval_num_envs=16,
+        device="cpu",
+        save_dir=str(tmp_path / "et_smoke"),
+    )
+    _, metrics = train_ppo(cfg)
+    ckpt = tmp_path / "et_smoke" / "best.pt"
+    reloaded = PPOPolicy.from_checkpoint(ckpt, device="cpu", deterministic=True)
+    assert isinstance(reloaded.model, EntityTransformerActorCritic)
+    re_eval = evaluate_policy(
+        reloaded, preset="stage1_basic", num_episodes=16, num_envs=16, seed=cfg.final_eval_seed
+    )
+    assert re_eval.win_rate == metrics.win_rate
+
+    # Cross-architecture checkpoint load must fail clearly
+    mlp_cfg = PPOConfig(
+        preset="stage1_basic",
+        arch_type="mlp",
+        total_timesteps=1024,
+        num_envs=16,
+        num_steps=32,
+        hidden_dim=64,
+        num_blocks=2,
+        load_checkpoint=str(ckpt),
+        save_dir=str(tmp_path / "cross_arch"),
+    )
+    with pytest.raises(ValueError, match="arch mismatch"):
+        train_ppo(mlp_cfg)
+
+    # Same arch_type & hidden_dim but mismatched num_heads must also fail clearly
+    bad_heads_cfg = PPOConfig(
+        preset="stage1_basic",
+        arch_type="entity_transformer",
+        total_timesteps=1024,
+        num_envs=16,
+        num_steps=32,
+        hidden_dim=64,
+        num_blocks=2,
+        num_heads=8,
+        load_checkpoint=str(ckpt),
+        save_dir=str(tmp_path / "bad_heads"),
+    )
+    with pytest.raises(ValueError, match="arch mismatch"):
+        train_ppo(bad_heads_cfg)
+
+    # resume=True on matching EntityTransformer checkpoint restores optimizer & global_step
+    resume_cfg = PPOConfig(
+        preset="stage1_basic",
+        arch_type="entity_transformer",
+        total_timesteps=1024,
+        num_envs=32,
+        num_steps=32,
+        num_minibatches=4,
+        update_epochs=1,
+        hidden_dim=64,
+        num_blocks=2,
+        num_heads=4,
+        eval_interval_updates=1,
+        eval_episodes=8,
+        final_eval_episodes=8,
+        eval_num_envs=8,
+        device="cpu",
+        load_checkpoint=str(ckpt),
+        resume=True,
+        save_dir=str(tmp_path / "et_resume"),
+    )
+    train_ppo(resume_cfg)
+
+    # Invalid constructor bounds & unsupported arch_type
+    with pytest.raises(ValueError):
+        EntityTransformerActorCritic(hidden_dim=64, num_blocks=2, num_heads=0)
+    with pytest.raises(ValueError):
+        EntityTransformerActorCritic(hidden_dim=64, num_blocks=2, num_heads=-4)
+    with pytest.raises(ValueError):
+        EntityTransformerActorCritic(hidden_dim=0, num_blocks=2, num_heads=4)
+    with pytest.raises(ValueError):
+        EntityTransformerActorCritic(hidden_dim=64, num_blocks=-1, num_heads=4)
+    with pytest.raises(ValueError, match="unsupported arch_type"):
+        build_model("unknown_arch")

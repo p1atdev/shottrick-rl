@@ -1,0 +1,749 @@
+//! `pgst-core`: Zero-allocation deterministic game engine for PUKEY GODDESS SHOT TRICK (PGST).
+
+pub mod config;
+pub mod engine;
+pub mod rng;
+pub mod state;
+pub mod types;
+
+pub use config::{DEFAULT_CONFIG_TOML, FemmeAiMode, GameConfig, PRESET_NAMES};
+pub use engine::{
+    action_mask, base_abv_for, can_activate_trick, effective_abv_for, effective_trick_level,
+    reset, step, step_id, unrevealed_pool,
+};
+pub use rng::RngState;
+pub use state::{GameState, TurnSummary};
+pub use types::{
+    Action, BottleKind, FemmeTrick, FemmeTrickSet, GlassSlot, NUM_ACTIONS, NUM_BASE_BOTTLES,
+    NUM_BOTTLES, NUM_FEMME_TRICKS, NUM_GLASSES, NUM_TRICKS, Outcome, Phase, StepError, StepResult,
+    TrickKind,
+};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pick_random_legal(state: &GameState, cfg: &GameConfig, rng: &mut RngState) -> usize {
+        let mask = action_mask(state, cfg);
+        let mut legal = [0usize; NUM_ACTIONS];
+        let mut n = 0usize;
+        for (id, &ok) in mask.iter().enumerate() {
+            if ok {
+                legal[n] = id;
+                n += 1;
+            }
+        }
+        assert!(n > 0, "deadlock: zero legal actions in phase {:?}", state.phase);
+        legal[rng.gen_range_usize(n)]
+    }
+
+    #[test]
+    fn config_and_all_presets_load_and_validate() {
+        let default_cfg = GameConfig::default();
+        assert_eq!(default_cfg.match_rules.player_limit, 50);
+
+        for name in [
+            "stage1_basic",
+            "stage2_full_tricks",
+            "stage3_full_battle",
+            "stage4_99_showdowns",
+        ] {
+            let cfg = GameConfig::preset(name).unwrap_or_else(|e| panic!("{name}: {e}"));
+            cfg.validate().unwrap();
+        }
+
+        // C4: Stage 1 must include Water so Check has information value.
+        let s1 = GameConfig::preset("stage1_basic").unwrap();
+        assert!(s1.drinks.drink_weights[BottleKind::Hellquila.index()] > 0.0);
+        assert!(s1.drinks.drink_weights[BottleKind::Water.index()] > 0.0);
+        assert!(!s1.femme.tricks_enabled);
+    }
+
+    #[test]
+    fn state_is_copy_and_compact() {
+        fn assert_copy<T: Copy>() {}
+        assert_copy::<GameState>();
+        assert_copy::<RngState>();
+        assert!(
+            std::mem::size_of::<GameState>() <= 512,
+            "GameState should remain compact for cache-friendly VecEnv, got {} bytes",
+            std::mem::size_of::<GameState>()
+        );
+    }
+
+    #[test]
+    fn determinism_identical_seeds_produce_identical_trajectories() {
+        let cfg = GameConfig::preset("stage3_full_battle").unwrap();
+        let mut s1 = reset(&cfg, 123456);
+        let mut s2 = reset(&cfg, 123456);
+        assert_eq!(s1, s2);
+
+        let mut a_rng1 = RngState::seed_from_u64(999);
+        let mut a_rng2 = RngState::seed_from_u64(999);
+
+        for _ in 0..200 {
+            if s1.phase == Phase::Terminal {
+                break;
+            }
+            let a1 = pick_random_legal(&s1, &cfg, &mut a_rng1);
+            let a2 = pick_random_legal(&s2, &cfg, &mut a_rng2);
+            assert_eq!(a1, a2);
+            let r1 = step_id(&mut s1, &cfg, a1).unwrap();
+            let r2 = step_id(&mut s2, &cfg, a2).unwrap();
+            assert_eq!(r1, r2);
+            assert_eq!(s1, s2);
+        }
+    }
+
+    #[test]
+    fn fuzz_all_presets_no_deadlocks_or_panics() {
+        let mut actor_rng = RngState::seed_from_u64(0xCAFE_BABE);
+        for preset in [
+            None,
+            Some("stage1_basic"),
+            Some("stage2_full_tricks"),
+            Some("stage3_full_battle"),
+            Some("stage4_99_showdowns"),
+        ] {
+            let mut cfg = match preset {
+                None => GameConfig::default(),
+                Some(p) => GameConfig::preset(p).unwrap(),
+            };
+            // Test both auto_skip_trivial_phases = true and false
+            for auto_skip in [true, false] {
+                cfg.match_rules.auto_skip_trivial_phases = auto_skip;
+                let mut total_steps = 0usize;
+                for ep in 0..300u64 {
+                    let mut st = reset(&cfg, ep * 17 + 1);
+                    while st.phase != Phase::Terminal {
+                        let act = pick_random_legal(&st, &cfg, &mut actor_rng);
+                        let res = step_id(&mut st, &cfg, act).unwrap();
+                        assert!(res.reward.is_finite());
+                        assert!(st.coins >= 0 && st.coins <= cfg.match_rules.max_coins);
+                        total_steps += 1;
+                        if res.terminated || res.truncated {
+                            assert_eq!(st.phase, Phase::Terminal);
+                            break;
+                        }
+                    }
+                }
+                assert!(total_steps > 300);
+            }
+        }
+    }
+
+    #[test]
+    fn c1_blessing_mask_does_not_leak_unrevealed_water() {
+        let mut cfg = GameConfig::default();
+        cfg.match_rules.auto_skip_trivial_phases = false;
+        cfg.match_rules.water_blessable = false;
+
+        let mut st = reset(&cfg, 7);
+        st.phase = Phase::TrickPhase;
+        st.player_intox = 15; // Triggers Blessing Lv1 (req 10)
+        st.active_hand[TrickKind::Blessing.index()] = 2;
+        st.glasses[0] = GlassSlot {
+            original_bottle: BottleKind::Water,
+            original_revealed: false,
+            current_bottle: BottleKind::Water,
+            current_revealed: false,
+            publicly_revealed: false,
+            blessing_mult: 1,
+        };
+        st.glasses[1] = GlassSlot {
+            original_bottle: BottleKind::Hellquila,
+            original_revealed: false,
+            current_bottle: BottleKind::Hellquila,
+            current_revealed: false,
+            publicly_revealed: false,
+            blessing_mult: 1,
+        };
+        st.glasses[2] = GlassSlot {
+            original_bottle: BottleKind::Water,
+            original_revealed: true,
+            current_bottle: BottleKind::Water,
+            current_revealed: true,
+            publicly_revealed: false,
+            blessing_mult: 1,
+        };
+
+        let mask = action_mask(&st, &cfg);
+        // Unrevealed Water (0) MUST remain legal to prevent leakage.
+        assert!(mask[Action::PlayBlessing(0).to_id()]);
+        assert!(mask[Action::PlayBlessing(1).to_id()]);
+        // Publicly revealed Water (2) IS masked off when !water_blessable.
+        assert!(!mask[Action::PlayBlessing(2).to_id()]);
+
+        // Blessing unrevealed Water still increments `blessing_mult` publicly,
+        // while `effective_abv_for` still returns -3.
+        step(&mut st, &cfg, Action::PlayBlessing(0)).unwrap();
+        assert_eq!(st.glasses[0].blessing_mult, 2);
+        assert_eq!(
+            effective_abv_for(BottleKind::Water, st.glasses[0].blessing_mult, &st, &cfg),
+            -3
+        );
+    }
+
+    #[test]
+    fn c2_unrevealed_pool_remains_exact_after_heaven_hell() {
+        let mut cfg = GameConfig::default();
+        cfg.match_rules.auto_skip_trivial_phases = false;
+        cfg.match_rules.heaven_hell_reveals_original = false;
+        cfg.tricks.heaven_hell_skill_prob = [1.0, 1.0, 1.0, 1.0];
+
+        let mut st = reset(&cfg, 42);
+        st.phase = Phase::TrickPhase;
+        st.player_intox = 20;
+        st.active_hand[TrickKind::Check.index()] = 1;
+        st.active_hand[TrickKind::HeavenHell.index()] = 2;
+        st.offered_bottles = [
+            BottleKind::Hellquila,
+            BottleKind::Belphemide,
+            BottleKind::Water,
+        ];
+        st.glasses = [
+            GlassSlot {
+                original_bottle: BottleKind::Hellquila,
+                original_revealed: false,
+                current_bottle: BottleKind::Hellquila,
+                current_revealed: false,
+                publicly_revealed: false,
+                blessing_mult: 1,
+            },
+            GlassSlot {
+                original_bottle: BottleKind::Belphemide,
+                original_revealed: false,
+                current_bottle: BottleKind::Belphemide,
+                current_revealed: false,
+                publicly_revealed: false,
+                blessing_mult: 1,
+            },
+            GlassSlot {
+                original_bottle: BottleKind::Water,
+                original_revealed: false,
+                current_bottle: BottleKind::Water,
+                current_revealed: false,
+                publicly_revealed: false,
+                blessing_mult: 1,
+            },
+        ];
+
+        // 1. Mutate unrevealed glass 0 into Water: original was NOT revealed,
+        //    so U_pool still has all 3 original bottles!
+        step(&mut st, &cfg, Action::PlayHeavenHellWater(0)).unwrap();
+        assert!(st.glasses[0].current_revealed);
+        assert!(!st.glasses[0].original_revealed);
+        assert_eq!(st.glasses[0].current_bottle, BottleKind::Water);
+        let pool1 = unrevealed_pool(&st);
+        assert_eq!(pool1[BottleKind::Hellquila.index()], 1);
+        assert_eq!(pool1[BottleKind::Belphemide.index()], 1);
+        assert_eq!(pool1[BottleKind::Water.index()], 1);
+
+        // 2. Check glass 1 (Belphemide), then overwrite glass 1 with HellSpirytus:
+        //    U_pool must remember Belphemide was consumed!
+        cfg.tricks.check_extra_reveal_prob = [0.0; 4];
+        step(&mut st, &cfg, Action::PlayCheck(1)).unwrap();
+        step(&mut st, &cfg, Action::PlayHeavenHellSpirytus(1)).unwrap();
+        assert_eq!(st.glasses[1].current_bottle, BottleKind::HellSpirytus);
+        assert!(st.glasses[1].original_revealed);
+        let pool2 = unrevealed_pool(&st);
+        assert_eq!(pool2[BottleKind::Hellquila.index()], 1);
+        assert_eq!(pool2[BottleKind::Belphemide.index()], 0);
+        assert_eq!(pool2[BottleKind::Water.index()], 1);
+    }
+
+    #[test]
+    fn c5_astaquila_halves_once_and_snapshots_abv() {
+        let mut cfg = GameConfig::default();
+        cfg.match_rules.auto_skip_trivial_phases = false;
+        let mut st = reset(&cfg, 1);
+        st.phase = Phase::FemmeTrickDecision;
+        st.femme_intox = 31;
+        st.proposed_femme_tricks = FemmeTrickSet::EMPTY;
+        st.proposed_femme_tricks.insert(FemmeTrick::Astaquila);
+
+        step(&mut st, &cfg, Action::AcceptFemmeTrick).unwrap();
+        assert_eq!(st.femme_intox, 15);
+        assert_eq!(st.astaquila_abv, 15);
+        assert_eq!(
+            effective_abv_for(BottleKind::Astaquila, 1, &st, &cfg),
+            15
+        );
+    }
+
+    #[test]
+    fn c6_bad_buzz_discard_fallback_prevents_deadlock() {
+        let mut cfg = GameConfig::default();
+        cfg.match_rules.can_discard_bad_buzz = false;
+        cfg.match_rules.max_hand_size = 2;
+
+        let mut st = reset(&cfg, 1);
+        st.phase = Phase::DiscardExcess;
+        st.active_hand = [0; NUM_TRICKS];
+        st.livers_by_turn_lv = [[0; 4]; 2];
+        st.bad_buzz_by_turn = [3, 0, 0];
+
+        let mask = action_mask(&st, &cfg);
+        assert!(mask[Action::DiscardBadBuzz.to_id()]);
+        step(&mut st, &cfg, Action::DiscardBadBuzz).unwrap();
+        assert_eq!(st.total_bad_buzz(), 2);
+    }
+
+    #[test]
+    fn h2_proposed_triple_does_not_multiply_femme_trick_reroll_cost() {
+        let mut cfg = GameConfig::default();
+        cfg.match_rules.auto_skip_trivial_phases = false;
+        cfg.economy.femme_trick_change_cost = 30;
+
+        let mut st = reset(&cfg, 1);
+        st.phase = Phase::FemmeTrickDecision;
+        st.coins = 30;
+        st.proposed_femme_tricks = FemmeTrickSet::EMPTY;
+        st.proposed_femme_tricks.insert(FemmeTrick::Triple);
+
+        let mask = action_mask(&st, &cfg);
+        assert!(mask[Action::ChangeFemmeTrick.to_id()]);
+        let res = step(&mut st, &cfg, Action::ChangeFemmeTrick).unwrap();
+        assert_eq!(st.coins, 0);
+        assert_eq!(res.coin_delta, -30);
+    }
+
+    #[test]
+    fn h4_liver_does_not_destroy_water_healing_and_doping_keeps_lv_after_cooloff() {
+        let mut cfg = GameConfig::default();
+        cfg.match_rules.auto_skip_trivial_phases = false;
+        cfg.match_rules.clamp_liver_drink_zero = true;
+
+        let mut st = reset(&cfg, 1);
+        st.phase = Phase::TrickPhase;
+        st.player_intox = 40; // Doping Lv4 (req 37) -> -4 liver
+        st.player_limit = 60;
+        st.active_hand[TrickKind::Doping.index()] = 1;
+        st.active_hand[TrickKind::CoolOff.index()] = 1;
+        st.livers_by_turn_lv[0][3] = 1; // Existing Lv4 liver (-4)
+        st.glasses[0].current_bottle = BottleKind::Water; // -3
+        st.glasses[1].current_bottle = BottleKind::Hellquila; // +5
+        st.glasses[2].current_bottle = BottleKind::Hellquila; // +5
+
+        // Play Doping at Lv4, then CoolOff (drops intox from 40 to 30, below Lv4 req 37).
+        step(&mut st, &cfg, Action::PlayDoping).unwrap();
+        assert_eq!(st.doping_pending_by_lv[3], 1);
+        step(&mut st, &cfg, Action::PlayCoolOff).unwrap();
+        assert_eq!(st.player_intox, 30);
+        assert_eq!(st.player_limit, 59); // CoolOff Lv4: -10 intox, -1 limit
+
+        // Pick Water (-3): Liver(-4) must NOT turn Water into 0; intox drops 30 -> 27.
+        step(&mut st, &cfg, Action::EndTrickPhase).unwrap();
+        step(&mut st, &cfg, Action::PickGlass(0)).unwrap();
+        assert_eq!(st.player_intox, 27);
+        // Existing 1-turn liver expired; new Lv4 liver (2 turns) was drawn from Doping!
+        assert_eq!(st.livers_by_turn_lv[0][3], 0);
+        assert_eq!(st.livers_by_turn_lv[1][3], 1);
+    }
+
+    #[test]
+    fn last_call_saves_femme_on_non_overkill_and_kills_on_overkill() {
+        let mut cfg = GameConfig::default();
+        cfg.match_rules.auto_skip_trivial_phases = false;
+        cfg.femme.tricks_enabled = false;
+
+        let mut st = reset(&cfg, 1);
+        st.phase = Phase::PickOneGlass;
+        st.femme_limit = 50;
+        st.femme_intox = 48;
+        st.active_femme_tricks.insert(FemmeTrick::LastCall);
+        st.glasses[0].current_bottle = BottleKind::Water;
+        st.glasses[1].current_bottle = BottleKind::Hellquila; // +5 => 53 (< 60 overkill)
+        st.glasses[2].current_bottle = BottleKind::Hellquila;
+
+        step(&mut st, &cfg, Action::PickGlass(0)).unwrap();
+        assert_eq!(st.outcome, Outcome::Ongoing);
+        assert_eq!(st.femme_intox, 44); // 50 - 6
+        assert!(st.last_turn_summary.last_call_saved_femme);
+
+        // Now overkill (+15 -> 59 + 5 >= 60)
+        st.phase = Phase::PickOneGlass;
+        st.femme_intox = 55;
+        st.active_femme_tricks.insert(FemmeTrick::LastCall);
+        st.glasses[0].current_bottle = BottleKind::Water;
+        st.glasses[1].current_bottle = BottleKind::Hellquila;
+        st.glasses[2].current_bottle = BottleKind::Hellquila;
+        let res = step(&mut st, &cfg, Action::PickGlass(0)).unwrap();
+        assert_eq!(st.outcome, Outcome::Win);
+        assert!(st.overkill);
+        assert!(res.terminated);
+    }
+
+    #[test]
+    fn h6_optional_action_penalty_does_not_charge_accept_or_end_trick() {
+        let mut cfg = GameConfig::default();
+        cfg.match_rules.auto_skip_trivial_phases = false;
+        cfg.rewards.optional_action_penalty = -0.01;
+
+        let mut st = reset(&cfg, 1);
+        assert_eq!(st.phase, Phase::BottleDecision);
+        let r_accept = step(&mut st, &cfg, Action::AcceptBottles).unwrap();
+        assert_eq!(r_accept.reward, 0.0);
+
+        let r_end = step(&mut st, &cfg, Action::EndTrickPhase).unwrap();
+        assert_eq!(r_end.reward, 0.0);
+    }
+
+    #[test]
+    fn c1_truncation_preserves_phase_and_unrevealed_pool_never_panics() {
+        let mut cfg = GameConfig::default();
+        cfg.match_rules.auto_skip_trivial_phases = false;
+        cfg.match_rules.max_turns = 1;
+        cfg.femme.tricks_enabled = false;
+
+        let mut st = reset(&cfg, 11);
+        st.player_intox = 10;
+        st.active_hand[TrickKind::Check.index()] = 1;
+        step(&mut st, &cfg, Action::AcceptBottles).unwrap();
+        step(&mut st, &cfg, Action::PlayCheck(0)).unwrap();
+        step(&mut st, &cfg, Action::EndTrickPhase).unwrap();
+        // Turn 1 ends -> Turn 2 enters BottleDecision -> truncated because turn(2) > max_turns(1)
+        let res = step(&mut st, &cfg, Action::PickGlass(0)).unwrap();
+        assert!(res.truncated);
+        assert!(!res.terminated);
+        assert_eq!(st.phase, Phase::Terminal);
+        assert_eq!(st.truncated_phase, Some(Phase::BottleDecision));
+        let pool = unrevealed_pool(&st);
+        let sum: u8 = pool.iter().sum();
+        assert_eq!(sum, 3);
+
+        // Also test max_steps_per_episode truncation during FemmeTrickDecision
+        let mut cfg2 = GameConfig::default();
+        cfg2.match_rules.auto_skip_trivial_phases = false;
+        cfg2.femme.tricks_enabled = true;
+        cfg2.match_rules.max_steps_per_episode = 1;
+        let mut st2 = reset(&cfg2, 12);
+        st2.phase = Phase::PickOneGlass;
+        st2.femme_drink_counter = 2; // Femme's drink triggers FemmeTrickDecision next turn
+        st2.glasses[0].original_revealed = true;
+        st2.glasses[0].current_bottle = BottleKind::Water;
+        st2.glasses[1].current_bottle = BottleKind::Water;
+        st2.glasses[2].current_bottle = BottleKind::Water;
+        let res2 = step(&mut st2, &cfg2, Action::PickGlass(0)).unwrap();
+        assert!(res2.truncated);
+        assert_eq!(st2.truncated_phase, Some(Phase::FemmeTrickDecision));
+        assert_eq!(unrevealed_pool(&st2), [0u8; NUM_BOTTLES]);
+    }
+
+    #[test]
+    fn simultaneous_draw_and_femme_blessing_ordering() {
+        let mut cfg = GameConfig::default();
+        cfg.match_rules.auto_skip_trivial_phases = false;
+        cfg.match_rules.femme_lethal_before_blessing_penalty = false;
+
+        let mut st = reset(&cfg, 3);
+        st.phase = Phase::PickOneGlass;
+        st.player_limit = 20;
+        st.player_intox = 12; // 12 + 5 = 17, but FemmeBlessing -10 => limit 10 => dead!
+        st.femme_limit = 20;
+        st.femme_intox = 19; // +5 => 24 (dead), or +15 => 34 (overkill)
+        st.active_femme_tricks.insert(FemmeTrick::FemmeBlessing);
+        st.active_femme_tricks.insert(FemmeTrick::Double);
+        st.glasses[0].current_bottle = BottleKind::Hellquila; // +10 (under Double)
+        st.glasses[1].current_bottle = BottleKind::Hellquila; // +10
+        st.glasses[2].current_bottle = BottleKind::Hellquila;
+        let mut st_win_first = st;
+
+        let res_draw = step(&mut st, &cfg, Action::PickGlass(0)).unwrap();
+        assert_eq!(st.outcome, Outcome::Draw);
+        assert!(!st.overkill);
+        assert_eq!(res_draw.coin_delta, cfg.economy.draw_coin_reward * 2);
+
+        // With femme_lethal_before_blessing_penalty = true, Femme dies first -> Win!
+        cfg.match_rules.femme_lethal_before_blessing_penalty = true;
+        st_win_first.player_intox = 5; // 5 + 10 = 15 < 20 (alive without -10 limit penalty)
+        let res_win = step(&mut st_win_first, &cfg, Action::PickGlass(0)).unwrap();
+        assert_eq!(st_win_first.outcome, Outcome::Win);
+        assert!(res_win.terminated);
+    }
+
+    #[test]
+    fn pukey_kiss_full_lifecycle_and_mixed_two_hand() {
+        let mut cfg = GameConfig::default();
+        cfg.match_rules.auto_skip_trivial_phases = false;
+        cfg.tricks.two_hand_halve_prob = [0.0; 4];
+
+        let mut st = reset(&cfg, 5);
+        st.phase = Phase::TrickPhase;
+        st.player_limit = 4; // Test low limit floor: max(1, 4 - 4) = 1
+        st.player_intox = 0;
+        st.active_hand[TrickKind::PukeyKiss.index()] = 2;
+        assert_eq!(effective_trick_level(&st, &cfg, TrickKind::PukeyKiss), 0);
+
+        st.player_limit = 30;
+        st.player_intox = 29; // Lv4 (limit - 1)
+        st.femme_limit = 100;
+        st.femme_intox = 10;
+        st.active_hand[TrickKind::TwoHand.index()] = 1;
+        st.active_hand[TrickKind::Blessing.index()] = 1;
+        st.glasses[0].current_bottle = BottleKind::Water; // -3 (heals player)
+        st.glasses[1].current_bottle = BottleKind::HellSpirytus; // +9 (transfers to Femme)
+        st.glasses[2].current_bottle = BottleKind::Belphemide; // +1 (Femme drinks)
+
+        // Play PukeyKiss once; second copy must be masked off in same turn.
+        step(&mut st, &cfg, Action::PlayPukeyKiss).unwrap();
+        assert_eq!(st.pukey_kiss_active_lv, 4);
+        assert!(!action_mask(&st, &cfg)[Action::PlayPukeyKiss.to_id()]);
+
+        step(&mut st, &cfg, Action::PlayTwoHand).unwrap();
+        step(&mut st, &cfg, Action::PickTwoGlasses(0)).unwrap(); // glasses 0 (-3) + 1 (+9)
+        assert_eq!(st.player_intox, 26); // 29 - 3
+        assert_eq!(st.femme_intox, 20); // 10 + 1 + 9 transferred
+        // Wipe after draw leaves exactly Lv4 kept Checks (3)
+        assert_eq!(st.active_hand[TrickKind::Check.index()], 3);
+        assert_eq!(st.total_active_hand(), 3);
+    }
+
+    #[test]
+    fn sample_bottles_composition_and_no_duplicates_with_guaranteed() {
+        let mut cfg = GameConfig::default();
+        cfg.match_rules.auto_skip_trivial_phases = false;
+        cfg.drinks.allow_duplicate_bottles = false;
+        cfg.drinks.drink_weights = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0];
+
+        // Armageddon + SuddenDeath => [HellSpirytus; 3]
+        let mut st = reset(&cfg, 9);
+        st.phase = Phase::FemmeTrickDecision;
+        st.proposed_femme_tricks = FemmeTrickSet::EMPTY;
+        st.proposed_femme_tricks.insert(FemmeTrick::Armageddon);
+        st.proposed_femme_tricks.insert(FemmeTrick::SuddenDeath);
+        step(&mut st, &cfg, Action::AcceptFemmeTrick).unwrap();
+        assert_eq!(st.offered_bottles, [BottleKind::HellSpirytus; 3]);
+
+        // H2: WaterChaser guaranteed Water + allow_duplicate_bottles = false => all 3 distinct
+        for seed in 0..50u64 {
+            let mut st2 = reset(&cfg, seed);
+            st2.phase = Phase::FemmeTrickDecision;
+            st2.proposed_femme_tricks = FemmeTrickSet::EMPTY;
+            st2.proposed_femme_tricks.insert(FemmeTrick::WaterChaser);
+            step(&mut st2, &cfg, Action::AcceptFemmeTrick).unwrap();
+            assert!(st2.offered_bottles.contains(&BottleKind::Water));
+            assert_ne!(st2.offered_bottles[0], st2.offered_bottles[1]);
+            assert_ne!(st2.offered_bottles[1], st2.offered_bottles[2]);
+            assert_ne!(st2.offered_bottles[0], st2.offered_bottles[2]);
+        }
+    }
+
+    #[test]
+    fn cool_off_lethal_bell_double_counter_and_liver_discard_order() {
+        let mut cfg = GameConfig::default();
+        cfg.match_rules.auto_skip_trivial_phases = false;
+
+        // CoolOff kills player when player_limit drops to 0
+        let mut st = reset(&cfg, 1);
+        st.phase = Phase::TrickPhase;
+        st.player_limit = 3;
+        st.player_intox = 2; // CoolOff Lv1: -8 intox, -3 limit => limit 0 => Loss
+        st.active_hand[TrickKind::CoolOff.index()] = 1;
+        let res = step(&mut st, &cfg, Action::PlayCoolOff).unwrap();
+        assert!(res.terminated);
+        assert_eq!(st.outcome, Outcome::Loss);
+
+        // Bell of Confusion Lv4 (100%) + Double => Femme drinks 2 glasses => counter +4
+        let mut st2 = reset(&cfg, 2);
+        st2.phase = Phase::TrickPhase;
+        st2.player_intox = 46; // Bell Lv4
+        st2.player_limit = 100;
+        st2.femme_limit = 100;
+        st2.active_hand[TrickKind::BellOfConfusion.index()] = 1;
+        st2.active_femme_tricks.insert(FemmeTrick::Double);
+        st2.glasses[0].current_bottle = BottleKind::Water;
+        st2.glasses[1].current_bottle = BottleKind::Belphemide;
+        st2.glasses[2].current_bottle = BottleKind::Belphemide;
+        step(&mut st2, &cfg, Action::PlayBellOfConfusion).unwrap();
+        step(&mut st2, &cfg, Action::PickGlass(0)).unwrap();
+        assert_eq!(st2.last_turn_summary.bell_succeeded, Some(true));
+        assert_eq!(st2.last_turn_summary.femme_glasses_count, 2);
+        // Femme drank 2 * Double(2) = 4, then begin_turn consumed 3 -> 1 remaining
+        assert_eq!(st2.femme_drink_counter, 1);
+
+        // Canonical liver discard order (L3): (-1, 2 turns => score 2) < (-4, 1 turn => score 4)
+        let mut st3 = reset(&cfg, 3);
+        st3.phase = Phase::DiscardExcess;
+        st3.active_hand = [0; NUM_TRICKS];
+        st3.livers_by_turn_lv = [[0; 4]; 2];
+        st3.livers_by_turn_lv[0][3] = 1; // Lv4 (-4), 1 turn -> key (4, 1, 4)
+        st3.livers_by_turn_lv[1][0] = 1; // Lv1 (-1), 2 turns -> key (2, 2, 1)
+        cfg.match_rules.max_hand_size = 1;
+        step(&mut st3, &cfg, Action::DiscardDevilLiver).unwrap();
+        assert_eq!(st3.livers_by_turn_lv[1][0], 0); // Weakest score (2) discarded first
+        assert_eq!(st3.livers_by_turn_lv[0][3], 1); // Stronger (-4, 1 turn) kept
+    }
+
+    #[test]
+    fn errors_validation_and_public_heuristic_isolation() {
+        let mut cfg = GameConfig::default();
+        cfg.match_rules.max_coins = -1;
+        assert!(cfg.validate().is_err());
+
+        let mut cfg_nan = GameConfig::default();
+        cfg_nan.rewards.win = f32::NAN;
+        assert!(cfg_nan.validate().is_err());
+
+        let cfg_ok = GameConfig::default();
+        let mut st = reset(&cfg_ok, 1);
+        assert_eq!(
+            step_id(&mut st, &cfg_ok, NUM_ACTIONS),
+            Err(StepError::InvalidActionId(NUM_ACTIONS))
+        );
+        assert!(matches!(
+            step(&mut st, &cfg_ok, Action::DiscardBadBuzz),
+            Err(StepError::IllegalAction { .. })
+        ));
+        st.phase = Phase::Terminal;
+        assert_eq!(
+            step(&mut st, &cfg_ok, Action::EndTrickPhase),
+            Err(StepError::AlreadyTerminal)
+        );
+
+        // M3: PublicHeuristic must choose identically regardless of private Check state
+        let mut cfg_pub = GameConfig::default();
+        cfg_pub.femme.ai_mode = FemmeAiMode::PublicHeuristic;
+        cfg_pub.match_rules.auto_skip_trivial_phases = false;
+        let mut a = reset(&cfg_pub, 77);
+        a.phase = Phase::PickOneGlass;
+        a.offered_bottles = [
+            BottleKind::Water,
+            BottleKind::Hellquila,
+            BottleKind::HellSpirytus,
+        ];
+        a.glasses[0].current_bottle = BottleKind::Water;
+        a.glasses[1].current_bottle = BottleKind::Hellquila;
+        a.glasses[2].current_bottle = BottleKind::HellSpirytus;
+        let mut b = a;
+        // Reveal glass 2 privately to player only (current_revealed = true, publicly_revealed = false)
+        b.glasses[2].current_revealed = true;
+        b.glasses[2].original_revealed = true;
+        step(&mut a, &cfg_pub, Action::PickGlass(0)).unwrap();
+        step(&mut b, &cfg_pub, Action::PickGlass(0)).unwrap();
+        assert_eq!(
+            a.last_turn_summary.femme_glass_indices,
+            b.last_turn_summary.femme_glass_indices
+        );
+    }
+
+    #[test]
+    fn rng_known_answer_vector() {
+        // Verify bit-exact SplitMix64 + Xoshiro256++ determinism across platforms.
+        let mut rng = RngState::seed_from_u64(0);
+        let v1 = rng.next_u64();
+        let v2 = rng.next_u64();
+        assert_eq!(v1, 0x5317_5d61_490b_23df);
+        assert_eq!(v2, 0x61da_6f3d_c380_d507);
+    }
+
+    #[test]
+    fn showdown_99_progression_candles_and_skip_mechanics() {
+        let mut cfg = GameConfig::preset("stage4_99_showdowns").unwrap();
+        cfg.match_rules.auto_skip_trivial_phases = false;
+        assert!(cfg.showdown.enabled);
+        assert_eq!(cfg.showdown.femme_limit_for_round(1), 30);
+        assert_eq!(cfg.showdown.femme_limit_for_round(99), 400);
+
+        let mut st = reset(&cfg, 10);
+        assert_eq!(st.round, 1);
+        assert_eq!(st.lives, 3);
+        assert_eq!(st.femme_limit, 30);
+
+        // 1. Losing Round 1 consumes 1 candle and retries Round 1 without terminating.
+        st.phase = Phase::PickOneGlass;
+        st.player_intox = 49;
+        st.glasses[0].current_bottle = BottleKind::Hellquila; // +5 -> lethal
+        st.glasses[1].current_bottle = BottleKind::Water;
+        st.glasses[2].current_bottle = BottleKind::Water;
+        let res_loss = step(&mut st, &cfg, Action::PickGlass(0)).unwrap();
+        assert!(!res_loss.terminated);
+        assert_eq!(st.lives, 2);
+        assert_eq!(st.round, 1);
+        assert_eq!(st.player_intox, 0);
+
+        // 2. Winning Round 1 with 900 coins enters RoundTransition allowing NextRound / Skip5 / Skip10.
+        st.phase = Phase::PickOneGlass;
+        st.coins = 900;
+        st.femme_intox = 29;
+        st.glasses[0].current_bottle = BottleKind::Water;
+        st.glasses[1].current_bottle = BottleKind::Hellquila;
+        st.glasses[2].current_bottle = BottleKind::Hellquila;
+        let res_win = step(&mut st, &cfg, Action::PickGlass(0)).unwrap();
+        assert!(!res_win.terminated);
+        assert_eq!(st.phase, Phase::RoundTransition);
+        let m = action_mask(&st, &cfg);
+        assert!(m[Action::NextRound.to_id()]);
+        assert!(m[Action::Skip5Rounds.to_id()]);
+        assert!(m[Action::Skip10Rounds.to_id()]);
+
+        // Skip 10 rounds -> Round 11, pays 800 coins, earns 10 * round_progress_reward!
+        let res_skip = step(&mut st, &cfg, Action::Skip10Rounds).unwrap();
+        assert_eq!(st.round, 11);
+        assert_eq!(res_skip.coin_delta, -800);
+        assert_eq!(st.femme_limit, cfg.showdown.femme_limit_for_round(11));
+
+        // 3. Winning Round 99 terminates the run with Outcome::Win!
+        st.round = 99;
+        st.femme_limit = 400;
+        st.femme_intox = 398;
+        st.phase = Phase::PickOneGlass;
+        st.glasses[0].current_bottle = BottleKind::Water;
+        st.glasses[1].current_bottle = BottleKind::Hellquila;
+        st.glasses[2].current_bottle = BottleKind::Hellquila;
+        let res_clear = step(&mut st, &cfg, Action::PickGlass(0)).unwrap();
+        assert!(res_clear.terminated);
+        assert_eq!(st.outcome, Outcome::Win);
+
+        // 4. Draw in 99 Showdowns retries same round without losing candles;
+        //    Skip10 masked off at Round 94 (`94 + 5 >= 99`) while Skip5 stays legal;
+        //    RoundTransition clears transient intox & active_femme_tricks.
+        let mut st2 = reset(&cfg, 20);
+        st2.phase = Phase::PickOneGlass;
+        st2.lives = 2;
+        st2.round = 94;
+        st2.coins = 900;
+        st2.player_intox = 49;
+        st2.femme_limit = 380;
+        st2.femme_intox = 379;
+        st2.active_femme_tricks.insert(FemmeTrick::Double);
+        st2.glasses[0].current_bottle = BottleKind::Hellquila;
+        st2.glasses[1].current_bottle = BottleKind::Hellquila;
+        st2.glasses[2].current_bottle = BottleKind::Hellquila;
+        step(&mut st2, &cfg, Action::PickGlass(0)).unwrap();
+        assert_eq!(st2.lives, 2);
+        assert_eq!(st2.round, 94);
+        assert_eq!(st2.player_intox, 0);
+
+        // Win Round 94 -> RoundTransition clears active_femme_tricks & masks Skip10 (94+5>=99)
+        st2.phase = Phase::PickOneGlass;
+        st2.femme_intox = 379;
+        st2.active_femme_tricks.insert(FemmeTrick::Triple);
+        st2.glasses[0].current_bottle = BottleKind::Water;
+        st2.glasses[1].current_bottle = BottleKind::Hellquila;
+        st2.glasses[2].current_bottle = BottleKind::Hellquila;
+        step(&mut st2, &cfg, Action::PickGlass(0)).unwrap();
+        assert_eq!(st2.phase, Phase::RoundTransition);
+        assert!(st2.active_femme_tricks.is_empty());
+        assert_eq!(st2.femme_intox, 0);
+        let m94 = action_mask(&st2, &cfg);
+        assert!(m94[Action::NextRound.to_id()]);
+        assert!(m94[Action::Skip5Rounds.to_id()]);
+        assert!(!m94[Action::Skip10Rounds.to_id()]);
+
+        // 5. PlayCoolOff lethal with player_limit > 0 under custom config consumes a candle.
+        let mut cfg_cool = cfg.clone();
+        cfg_cool.tricks.cool_off_intox_reduce = [0, 0, 0, 0];
+        cfg_cool.tricks.cool_off_limit_reduce = [10, 10, 10, 10];
+        let mut st3 = reset(&cfg_cool, 30);
+        st3.phase = Phase::TrickPhase;
+        st3.lives = 2;
+        st3.player_limit = 30;
+        st3.player_intox = 25; // Limit drops 30 -> 20 <= 25 (lethal, limit > 0) -> consumes candle!
+        st3.active_hand[TrickKind::CoolOff.index()] = 1;
+        let res_cool = step(&mut st3, &cfg_cool, Action::PlayCoolOff).unwrap();
+        assert!(!res_cool.terminated);
+        assert_eq!(st3.lives, 1);
+        assert_eq!(st3.player_intox, 0);
+    }
+}

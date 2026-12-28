@@ -1,0 +1,21 @@
+[package]
+name = "pgst-py"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "PyO3 + NumPy Python bindings for pgst-env"
+
+[lib]
+name = "_pgst_py"
+crate-type = ["cdylib"]
+
+[features]
+default = []
+extension-module = ["pyo3/extension-module"]
+
+[dependencies]
+numpy = "0.30"
+pgst-core = { path = "../pgst-core" }
+pgst-env = { path = "../pgst-env" }
+pyo3 = { version = "0.30" }
+rayon = { workspace = true }

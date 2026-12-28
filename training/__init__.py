@@ -18,6 +18,7 @@ if TYPE_CHECKING:
         format_metrics_table as format_metrics_table,
     )
     from training.ppo import (
+        DeepSetsActorCritic as DeepSetsActorCritic,
         EntityTransformerActorCritic as EntityTransformerActorCritic,
         MaskedActorCritic as MaskedActorCritic,
         PPOConfig as PPOConfig,
@@ -33,6 +34,7 @@ __all__ = [
     "BASELINE_POLICIES",
     "BatchPolicy",
     "ComboHeuristicPolicy",
+    "DeepSetsActorCritic",
     "EntityTransformerActorCritic",
     "EvalMetrics",
     "MaskedActorCritic",
@@ -66,6 +68,7 @@ def __getattr__(name: str):
 
         return getattr(eval_harness, name)
     if name in (
+        "DeepSetsActorCritic",
         "EntityTransformerActorCritic",
         "MaskedActorCritic",
         "PPOConfig",

@@ -130,11 +130,12 @@ cargo run --release --bin shottrick-vec-bench -- 512 10000 stage3_full_battle
 | `showdown_r99` (34 vs 387) | 0.0% | 0.0% | 0.3% | **0.6%** |
 | `asymmetric_dr` (15..50 vs 15..387) | 30.5% | 39.3% | 48.7% | **51.8%** |
 
-### Architecture A/B: Residual MLP vs Permutation-Equivariant Entity Transformer (Scratch 2M Steps, `seed=42`, CPU)
-| Architecture | Params | CPU SPS | `early_battle` | `stage3_full_battle` | `straight_final` | `strong_final` | `asymmetric_dr` |
+### Architecture A/B: Residual MLP vs DeepSets MLP vs Entity Transformer (Scratch 2M Steps, `seed=42`, CPU)
+| Architecture | Params | CPU SPS | `early_battle` | `stage3_full_battle` | `straight_final` | `strong_final` | `asymmetric_dr` (OK%) |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Residual MLP (`hidden=256, blocks=2`) | 445k | **37,200** | **78.1%** | **87.4%** | 2.6% | 0.2% | 37.0% |
-| Entity Transformer (`d=128, blocks=2, heads=4`) | 497k | 2,272 | 76.3% | 85.3% | **4.0%** | **0.9%** | **39.7%** |
+| Residual MLP (`hidden=256, blocks=2`) | 445k | **37,200** | **78.1%** | **87.4%** | 2.6% | 0.2% | 37.0% (5.6%) |
+| DeepSets MLP (`hidden=224, blocks=2, glass=64`) | 443k | 20,300 | 74.4% | 86.9% | 3.4% | 0.5% | 38.4% (**7.9%**) |
+| Entity Transformer (`d=128, blocks=2, heads=4`) | 497k | 2,272 | 76.3% | 85.3% | **4.0%** | **0.9%** | **39.7%** (7.5%) |
 
 ## Tuning Rules Against Steam Ver 1.0.2
 All rule constants (card probabilities, coin costs, drink weights, 99 Showdowns curve, edge-case flags) are externalized in [specs/default_config.toml](specs/default_config.toml) and documented in [specs/rules.md](specs/rules.md).

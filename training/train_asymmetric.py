@@ -38,6 +38,7 @@ def run_asymmetric_training(
     hidden_dim: int = 256,
     num_blocks: int = 2,
     num_heads: int = 4,
+    glass_dim: int = 64,
     policy_name: str = "ppo_dr_det",
     device: str = "auto",
     num_threads: int | None = None,
@@ -80,6 +81,7 @@ def run_asymmetric_training(
         hidden_dim=hidden_dim,
         num_blocks=num_blocks,
         num_heads=num_heads,
+        glass_dim=glass_dim,
         seed=seed,
         eval_interval_updates=max(1, est_updates // 8),
         eval_episodes=val_episodes,
@@ -158,11 +160,12 @@ def main() -> None:
         "--arch-type",
         type=str,
         default="mlp",
-        choices=("mlp", "entity_transformer"),
+        choices=("mlp", "entity_transformer", "deepsets"),
     )
     parser.add_argument("--hidden-dim", type=int, default=256)
     parser.add_argument("--num-blocks", type=int, default=2)
     parser.add_argument("--num-heads", type=int, default=4)
+    parser.add_argument("--glass-dim", type=int, default=64)
     parser.add_argument("--policy-name", type=str, default="ppo_dr_det")
     parser.add_argument("--device", type=str, default="auto")
     parser.add_argument("--num-threads", type=int, default=None)
@@ -184,6 +187,7 @@ def main() -> None:
         hidden_dim=args.hidden_dim,
         num_blocks=args.num_blocks,
         num_heads=args.num_heads,
+        glass_dim=args.glass_dim,
         policy_name=args.policy_name,
         device=args.device,
         num_threads=args.num_threads,

@@ -405,7 +405,177 @@ class EntityTransformerActorCritic(nn.Module):
         return action, chosen_logprob, entropy, value
 
 
-ActorCriticModel = MaskedActorCritic | EntityTransformerActorCritic
+class DeepSetsActorCritic(nn.Module):
+    """High-throughput Residual MLP with exact S_3 glass permutation-equivariant DeepSets encoder/heads.
+
+    Avoids O(N^2) token attention while preserving full glass permutation equivariance and critic
+    invariance via shared per-glass encoding, symmetric mean+max pooling, and shared per-glass/pair heads.
+    """
+
+    arch_type: str = "deepsets"
+
+    def __init__(
+        self,
+        obs_dim: int = OBS_DIM,
+        num_actions: int = NUM_ACTIONS,
+        hidden_dim: int = 224,
+        num_blocks: int = 2,
+        glass_dim: int = 64,
+    ) -> None:
+        super().__init__()
+        if obs_dim != 134 or num_actions != 48:
+            raise ValueError(
+                f"DeepSetsActorCritic requires obs_dim=134 and num_actions=48, "
+                f"got ({obs_dim}, {num_actions})"
+            )
+        if hidden_dim < 1:
+            raise ValueError(f"hidden_dim must be >= 1, got {hidden_dim}")
+        if num_blocks < 0:
+            raise ValueError(f"num_blocks must be >= 0, got {num_blocks}")
+        if glass_dim < 1:
+            raise ValueError(f"glass_dim must be >= 1, got {glass_dim}")
+
+        self.obs_dim = obs_dim
+        self.num_actions = num_actions
+        self.hidden_dim = hidden_dim
+        self.num_blocks = num_blocks
+        self.glass_dim = glass_dim
+
+        # Shared per-glass encoder (8 features -> glass_dim, no glass position ID)
+        self.glass_enc = nn.Sequential(
+            _orthogonal_init(nn.Linear(8, glass_dim)),
+            nn.LayerNorm(glass_dim),
+            nn.SiLU(),
+            _orthogonal_init(nn.Linear(glass_dim, glass_dim)),
+            nn.LayerNorm(glass_dim),
+            nn.SiLU(),
+        )
+
+        # Global Residual MLP over 110 non-glass features + symmetric (mean, max) pooled glasses
+        self.in_proj = _orthogonal_init(nn.Linear(110 + 2 * glass_dim, hidden_dim))
+        self.in_norm = nn.LayerNorm(hidden_dim)
+        self.blocks = nn.ModuleList([ResidualBlock(hidden_dim) for _ in range(num_blocks)])
+        self.ctx_norm = nn.LayerNorm(hidden_dim)
+
+        # Equivariant glass refinement conditioned on global context & sibling pool (mean, max)
+        self.glass_refine = nn.Sequential(
+            _orthogonal_init(nn.Linear(glass_dim * 3 + hidden_dim, glass_dim)),
+            nn.LayerNorm(glass_dim),
+            nn.SiLU(),
+            _orthogonal_init(nn.Linear(glass_dim, glass_dim)),
+        )
+        self.glass_refine_norm = nn.LayerNorm(glass_dim)
+
+        # 27 non-glass actions: [0..5, 17..24, 33..48]
+        self.non_glass_head = nn.Sequential(
+            _orthogonal_init(nn.Linear(hidden_dim, hidden_dim)),
+            nn.SiLU(),
+            _orthogonal_init(nn.Linear(hidden_dim, 27), gain=0.01),
+        )
+        # 6 per-glass actions (Check, Blessing, HHWater, HHSpirytus, PickGlass, SmashGlass)
+        self.glass_action_head = nn.Sequential(
+            _orthogonal_init(nn.Linear(glass_dim + hidden_dim, glass_dim)),
+            nn.SiLU(),
+            _orthogonal_init(nn.Linear(glass_dim, 6), gain=0.01),
+        )
+        # 3 pair-glass actions PickTwoGlasses: (0,1)|2, (0,2)|1, (1,2)|0
+        self.pair_action_head = nn.Sequential(
+            _orthogonal_init(nn.Linear(glass_dim * 2 + hidden_dim, glass_dim)),
+            nn.SiLU(),
+            _orthogonal_init(nn.Linear(glass_dim, 1), gain=0.01),
+        )
+        self.critic_head = nn.Sequential(
+            _orthogonal_init(nn.Linear(hidden_dim, hidden_dim)),
+            nn.SiLU(),
+            _orthogonal_init(nn.Linear(hidden_dim, 1), gain=1.0),
+        )
+
+    def _encode(
+        self, obs: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        if obs.ndim != 2 or obs.shape[1] != self.obs_dim:
+            raise ValueError(
+                f"expected 2D obs of shape (B, {self.obs_dim}), got {tuple(obs.shape)}"
+            )
+        b = obs.shape[0]
+        non_glass = torch.cat((obs[:, 0:105], obs[:, 129:134]), dim=-1)  # [B, 110]
+        glass_in = obs[:, 105:129].reshape(b, 3, 8)
+
+        g_h = self.glass_enc(glass_in)  # [B, 3, glass_dim]
+        g_mean = g_h.mean(dim=1)
+        g_max = g_h.amax(dim=1)
+
+        h = F.silu(self.in_norm(self.in_proj(torch.cat((non_glass, g_mean, g_max), dim=-1))))
+        for blk in self.blocks:
+            h = blk(h)
+        h_ctx = self.ctx_norm(h)
+        return h_ctx, g_h, g_mean, g_max
+
+    def forward(self, obs: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        h_ctx, g_h, g_mean, g_max = self._encode(obs)
+
+        g_mean_3 = g_mean.unsqueeze(1).expand(-1, 3, -1)
+        g_max_3 = g_max.unsqueeze(1).expand(-1, 3, -1)
+        ctx_3 = h_ctx.unsqueeze(1).expand(-1, 3, -1)
+
+        g_ref = self.glass_refine_norm(
+            g_h + self.glass_refine(torch.cat((g_h, g_mean_3, g_max_3, ctx_3), dim=-1))
+        )
+
+        ng = self.non_glass_head(h_ctx)  # [B, 27]
+        gl = self.glass_action_head(torch.cat((g_ref, ctx_3), dim=-1))  # [B, 3, 6]
+
+        g0, g1, g2 = g_ref[:, 0], g_ref[:, 1], g_ref[:, 2]
+        pair_sum = torch.stack((g0 + g1, g0 + g2, g1 + g2), dim=1)
+        pair_rem = torch.stack((g2, g1, g0), dim=1)
+        pair_act = self.pair_action_head(
+            torch.cat((pair_sum, pair_rem, ctx_3), dim=-1)
+        ).squeeze(-1)  # [B, 3]
+
+        logits = torch.cat(
+            (
+                ng[:, 0:5],         # 0..5: Accept/Change FT, Accept/Change Bottles, EndTrick
+                gl[:, :, 0],        # 5..8: PlayCheck(0..2)
+                gl[:, :, 1],        # 8..11: PlayBlessing(0..2)
+                gl[:, :, 2],        # 11..14: PlayHeavenHellWater(0..2)
+                gl[:, :, 3],        # 14..17: PlayHeavenHellSpirytus(0..2)
+                ng[:, 5:12],        # 17..24: TwoHand..ResettingShot
+                gl[:, :, 4],        # 24..27: PickGlass(0..2)
+                pair_act,           # 27..30: PickTwoGlasses(0..2)
+                gl[:, :, 5],        # 30..33: SmashGlass(0..2)
+                ng[:, 12:27],       # 33..48: DiscardTrick(0..9), Liver, BadBuzz, Next/Skip5/Skip10
+            ),
+            dim=-1,
+        )
+        value = self.critic_head(h_ctx).squeeze(-1)
+        return logits, value
+
+    def get_value(self, obs: torch.Tensor) -> torch.Tensor:
+        h_ctx, _, _, _ = self._encode(obs)
+        return self.critic_head(h_ctx).squeeze(-1)
+
+    def act_and_value(
+        self,
+        obs: torch.Tensor,
+        action_masks: torch.Tensor,
+        action: torch.Tensor | None = None,
+        deterministic: bool = False,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        logits, value = self.forward(obs)
+        probs, log_probs, entropy, masked_logits = MaskedActorCritic._masked_dist_tensors(
+            logits, action_masks
+        )
+        if action is None:
+            if deterministic:
+                action = masked_logits.argmax(dim=-1)
+            else:
+                probs_norm = probs / probs.sum(dim=-1, keepdim=True).clamp_min(1e-12)
+                action = torch.multinomial(probs_norm, num_samples=1).squeeze(-1)
+        chosen_logprob = log_probs.gather(-1, action.unsqueeze(-1)).squeeze(-1)
+        return action, chosen_logprob, entropy, value
+
+
+ActorCriticModel = MaskedActorCritic | EntityTransformerActorCritic | DeepSetsActorCritic
 
 
 def build_model(
@@ -416,6 +586,7 @@ def build_model(
     hidden_dim: int = 256,
     num_blocks: int = 2,
     num_heads: int = 4,
+    glass_dim: int = 64,
 ) -> ActorCriticModel:
     if arch_type == "mlp":
         return MaskedActorCritic(
@@ -432,7 +603,17 @@ def build_model(
             num_blocks=num_blocks,
             num_heads=num_heads,
         )
-    raise ValueError(f"unsupported arch_type: {arch_type!r} (expected 'mlp' or 'entity_transformer')")
+    if arch_type == "deepsets":
+        return DeepSetsActorCritic(
+            obs_dim=obs_dim,
+            num_actions=num_actions,
+            hidden_dim=hidden_dim,
+            num_blocks=num_blocks,
+            glass_dim=glass_dim,
+        )
+    raise ValueError(
+        f"unsupported arch_type: {arch_type!r} (expected 'mlp', 'entity_transformer', or 'deepsets')"
+    )
 
 
 def _arch_metadata(model: ActorCriticModel) -> dict[str, Any]:
@@ -446,6 +627,8 @@ def _arch_metadata(model: ActorCriticModel) -> dict[str, Any]:
     }
     if isinstance(model, EntityTransformerActorCritic):
         meta["num_heads"] = model.num_heads
+    elif isinstance(model, DeepSetsActorCritic):
+        meta["glass_dim"] = model.glass_dim
     return meta
 
 
@@ -505,7 +688,7 @@ def _load_compatible_state_dict(
 
 
 class PPOPolicy:
-    """`BatchPolicy` wrapper around `MaskedActorCritic` or `EntityTransformerActorCritic`."""
+    """`BatchPolicy` wrapper around `ActorCriticModel` (`mlp` / `entity_transformer` / `deepsets`)."""
 
     def __init__(
         self,
@@ -542,6 +725,7 @@ class PPOPolicy:
             hidden_dim=arch["hidden_dim"],
             num_blocks=arch["num_blocks"],
             num_heads=arch.get("num_heads", 4),
+            glass_dim=arch.get("glass_dim", 64),
         ).to(resolved)
         _load_compatible_state_dict(model, ckpt)
         model.eval()
@@ -601,6 +785,7 @@ class PPOConfig:
     hidden_dim: int = 256
     num_blocks: int = 2
     num_heads: int = 4
+    glass_dim: int = 64
     seed: int = 42
     eval_interval_updates: int = 20
     eval_episodes: int = 500
@@ -679,6 +864,7 @@ def train_ppo(cfg: PPOConfig) -> tuple[ActorCriticModel, EvalMetrics]:
         hidden_dim=cfg.hidden_dim,
         num_blocks=cfg.num_blocks,
         num_heads=cfg.num_heads,
+        glass_dim=cfg.glass_dim,
     ).to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=cfg.learning_rate, eps=1e-5)
 
@@ -969,11 +1155,12 @@ def main() -> None:
         "--arch-type",
         type=str,
         default="mlp",
-        choices=("mlp", "entity_transformer"),
+        choices=("mlp", "entity_transformer", "deepsets"),
     )
     parser.add_argument("--hidden-dim", type=int, default=256)
     parser.add_argument("--num-blocks", type=int, default=2)
     parser.add_argument("--num-heads", type=int, default=4)
+    parser.add_argument("--glass-dim", type=int, default=64)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--eval-interval", type=int, default=20)
     parser.add_argument("--eval-episodes", type=int, default=500)
@@ -1002,6 +1189,7 @@ def main() -> None:
         hidden_dim=args.hidden_dim,
         num_blocks=args.num_blocks,
         num_heads=args.num_heads,
+        glass_dim=args.glass_dim,
         seed=args.seed,
         eval_interval_updates=args.eval_interval,
         eval_episodes=args.eval_episodes,

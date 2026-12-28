@@ -121,12 +121,23 @@ def test_replay_and_strategy_analyzer_including_ppo_and_stateful_hooks(tmp_path:
     st = analyze_strategy(loaded, preset="stage1_basic", num_episodes=16, num_envs=8, seed=11)
     assert sum(st.values()) > 0.0
 
-    # If legacy Phase 4 (131, 45) checkpoint exists in runs/curriculum_v1, verify seamless upgrade!
-    legacy = Path("runs/curriculum_v1/stage3_full_battle/best.pt")
-    if legacy.exists():
-        leg_pol = load_policy(str(legacy), device="cpu")
-        leg_rep = replay_episode(leg_pol, preset="stage3_full_battle", seed=200_000)
-        assert leg_rep[-1].startswith("=== END |")
+    # Verify seamless zero-padded upgrade from legacy Phase 4 (131, 45) MLP checkpoint (no `arch_type` key)
+    import torch
+    from training import MaskedActorCritic
+
+    leg_model = MaskedActorCritic(obs_dim=131, num_actions=45, hidden_dim=32, num_blocks=1)
+    legacy_path = tmp_path / "legacy_131_45.pt"
+    torch.save(
+        {
+            "arch": {"obs_dim": 131, "num_actions": 45, "hidden_dim": 32, "num_blocks": 1},
+            "model_state_dict": leg_model.state_dict(),
+        },
+        legacy_path,
+    )
+    leg_pol = load_policy(str(legacy_path), device="cpu")
+    assert leg_pol.model.obs_dim == OBS_DIM and leg_pol.model.num_actions == NUM_ACTIONS
+    leg_rep = replay_episode(leg_pol, preset="stage3_full_battle", seed=200_000)
+    assert leg_rep[-1].startswith("=== END |")
 
     # Verify RoundTransition observation invariants (obs[0:7]==0, obs[91:129]==0, obs[131]==1)
     base_toml = Path("specs/default_config.toml").read_text(encoding="utf-8")

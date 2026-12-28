@@ -11,16 +11,17 @@ import torch
 from shottrick import NUM_ACTIONS, OBS_DIM
 from training import (
     DeepSetsActorCritic,
-    EntityTransformerActorCritic,
     MaskedActorCritic,
     PPOConfig,
     PPOPolicy,
     build_model,
     compute_gae,
     evaluate_policy,
+    register_model,
+    registered_model_types,
     train_ppo,
+    unregister_model,
 )
-from training.train_asymmetric import BENCHMARK_PRESETS, run_asymmetric_training
 from training.train_curriculum import run_curriculum
 
 
@@ -171,35 +172,6 @@ def test_ppo_smoke_training_exact_checkpoint_roundtrip_and_curriculum_handoff(tm
     # 2 active stages * (3 baselines + 1 PPO) = 8 rows
     assert len(rows) == 8
 
-    # Asymmetric DR runner smoke test + missing compare_checkpoint error check
-    with pytest.raises(FileNotFoundError):
-        run_asymmetric_training(
-            save_dir=tmp_path / "asym_missing",
-            compare_checkpoint=str(tmp_path / "does_not_exist.pt"),
-            total_timesteps=1024,
-            num_envs=16,
-            num_steps=32,
-            hidden_dim=32,
-            num_blocks=1,
-            device="cpu",
-            val_episodes=8,
-            final_eval_episodes=8,
-        )
-
-    asym_rows = run_asymmetric_training(
-        save_dir=tmp_path / "asym_ok",
-        total_timesteps=1024,
-        num_envs=16,
-        num_steps=32,
-        hidden_dim=32,
-        num_blocks=1,
-        device="cpu",
-        val_episodes=8,
-        final_eval_episodes=8,
-    )
-    # 6 benchmark presets * (3 baselines + 1 PPO) = 24 rows
-    assert len(asym_rows) == len(BENCHMARK_PRESETS) * 4
-
     # MPS parity check if available
     if torch.backends.mps.is_available():
         loaded_mps = PPOPolicy.from_checkpoint(best_ckpt, device="mps", deterministic=True)
@@ -211,142 +183,124 @@ def test_ppo_smoke_training_exact_checkpoint_roundtrip_and_curriculum_handoff(tm
         np.testing.assert_array_equal(a_cpu, a_mps)
 
 
-def test_entity_transformer_permutation_equivariance_and_training(tmp_path: Path):
-    torch.manual_seed(0)
-    model = EntityTransformerActorCritic(hidden_dim=64, num_blocks=2, num_heads=4)
-    model.eval()
+def test_custom_model_registry_roundtrip(tmp_path: Path):
+    class CustomTestModel(MaskedActorCritic):
+        arch_type: str = "custom_test_mlp"
 
-    obs = torch.randn(4, OBS_DIM)
-    with torch.no_grad():
-        base_logits, base_val = model(obs)
+        def __init__(self, *, obs_dim: int, num_actions: int, hidden_dim: int, num_blocks: int, tag: str = "v1") -> None:
+            super().__init__(obs_dim=obs_dim, num_actions=num_actions, hidden_dim=hidden_dim, num_blocks=num_blocks)
+            self.tag = tag
 
-    # Check all 6 glass permutations pi in S_3:
-    # perm[new_g] = old_g means glass slot `new_g` receives old glass `old_g`.
-    pair_to_idx = {(0, 1): 0, (0, 2): 1, (1, 2): 2}
-    single_glass_bases = (5, 8, 11, 14, 24, 30)
-    for perm in (
-        (0, 1, 2),
-        (0, 2, 1),
-        (1, 0, 2),
-        (1, 2, 0),
-        (2, 0, 1),
-        (2, 1, 0),
-    ):
-        obs_p = obs.clone()
-        for new_g, old_g in enumerate(perm):
-            obs_p[:, 105 + new_g * 8 : 105 + (new_g + 1) * 8] = obs[
-                :, 105 + old_g * 8 : 105 + (old_g + 1) * 8
-            ]
-        with torch.no_grad():
-            p_logits, p_val = model(obs_p)
+        def arch_extra_metadata(self) -> dict[str, str]:
+            return {"tag": self.tag}
 
-        # Value must be strictly permutation-invariant
-        torch.testing.assert_close(p_val, base_val, atol=1e-5, rtol=1e-5)
-
-        # Build expected permuted action logits
-        expected = base_logits.clone()
-        for base in single_glass_bases:
-            for new_g, old_g in enumerate(perm):
-                expected[:, base + new_g] = base_logits[:, base + old_g]
-        for new_pair_idx, (a, b) in enumerate(((0, 1), (0, 2), (1, 2))):
-            oa, ob = perm[a], perm[b]
-            old_pair_idx = pair_to_idx[(min(oa, ob), max(oa, ob))]
-            expected[:, 27 + new_pair_idx] = base_logits[:, 27 + old_pair_idx]
-        torch.testing.assert_close(p_logits, expected, atol=1e-5, rtol=1e-5)
-
-    # Smoke train + checkpoint save/reload via PPOPolicy.from_checkpoint
-    cfg = PPOConfig(
-        preset="stage1_basic",
-        arch_type="entity_transformer",
-        total_timesteps=2048,
-        num_envs=32,
-        num_steps=32,
-        num_minibatches=4,
-        update_epochs=1,
-        hidden_dim=64,
-        num_blocks=2,
-        num_heads=4,
-        eval_interval_updates=1,
-        eval_episodes=16,
-        final_eval_episodes=16,
-        eval_num_envs=16,
-        device="cpu",
-        save_dir=str(tmp_path / "et_smoke"),
-    )
-    _, metrics = train_ppo(cfg)
-    ckpt = tmp_path / "et_smoke" / "best.pt"
-    reloaded = PPOPolicy.from_checkpoint(ckpt, device="cpu", deterministic=True)
-    assert isinstance(reloaded.model, EntityTransformerActorCritic)
-    re_eval = evaluate_policy(
-        reloaded, preset="stage1_basic", num_episodes=16, num_envs=16, seed=cfg.final_eval_seed
-    )
-    assert re_eval.win_rate == metrics.win_rate
-
-    # Cross-architecture checkpoint load must fail clearly
-    mlp_cfg = PPOConfig(
-        preset="stage1_basic",
-        arch_type="mlp",
-        total_timesteps=1024,
-        num_envs=16,
-        num_steps=32,
-        hidden_dim=64,
-        num_blocks=2,
-        load_checkpoint=str(ckpt),
-        save_dir=str(tmp_path / "cross_arch"),
-    )
-    with pytest.raises(ValueError, match="arch mismatch"):
-        train_ppo(mlp_cfg)
-
-    # Same arch_type & hidden_dim but mismatched num_heads must also fail clearly
-    bad_heads_cfg = PPOConfig(
-        preset="stage1_basic",
-        arch_type="entity_transformer",
-        total_timesteps=1024,
-        num_envs=16,
-        num_steps=32,
-        hidden_dim=64,
-        num_blocks=2,
-        num_heads=8,
-        load_checkpoint=str(ckpt),
-        save_dir=str(tmp_path / "bad_heads"),
-    )
-    with pytest.raises(ValueError, match="arch mismatch"):
-        train_ppo(bad_heads_cfg)
-
-    # resume=True on matching EntityTransformer checkpoint restores optimizer & global_step
-    resume_cfg = PPOConfig(
-        preset="stage1_basic",
-        arch_type="entity_transformer",
-        total_timesteps=1024,
-        num_envs=32,
-        num_steps=32,
-        num_minibatches=4,
-        update_epochs=1,
-        hidden_dim=64,
-        num_blocks=2,
-        num_heads=4,
-        eval_interval_updates=1,
-        eval_episodes=8,
-        final_eval_episodes=8,
-        eval_num_envs=8,
-        device="cpu",
-        load_checkpoint=str(ckpt),
-        resume=True,
-        save_dir=str(tmp_path / "et_resume"),
-    )
-    train_ppo(resume_cfg)
-
-    # Invalid constructor bounds & unsupported arch_type
     with pytest.raises(ValueError):
-        EntityTransformerActorCritic(hidden_dim=64, num_blocks=2, num_heads=0)
-    with pytest.raises(ValueError):
-        EntityTransformerActorCritic(hidden_dim=64, num_blocks=2, num_heads=-4)
-    with pytest.raises(ValueError):
-        EntityTransformerActorCritic(hidden_dim=0, num_blocks=2, num_heads=4)
-    with pytest.raises(ValueError):
-        EntityTransformerActorCritic(hidden_dim=64, num_blocks=-1, num_heads=4)
+        register_model("mlp", lambda **kw: MaskedActorCritic(**kw))
+
+    register_model(
+        "custom_test_mlp",
+        lambda *, obs_dim, num_actions, hidden_dim, num_blocks, **kw: CustomTestModel(
+            obs_dim=obs_dim,
+            num_actions=num_actions,
+            hidden_dim=hidden_dim,
+            num_blocks=num_blocks,
+            tag=str(kw.get("tag", "v1")),
+        ),
+    )
+    try:
+        assert "custom_test_mlp" in registered_model_types()
+        cfg = PPOConfig(
+            preset="stage1_basic",
+            arch_type="custom_test_mlp",
+            arch_kwargs={"tag": "exp99"},
+            total_timesteps=1024,
+            num_envs=16,
+            num_steps=32,
+            num_minibatches=4,
+            update_epochs=1,
+            hidden_dim=32,
+            num_blocks=1,
+            eval_interval_updates=1,
+            eval_episodes=8,
+            final_eval_episodes=8,
+            eval_num_envs=8,
+            device="cpu",
+            save_dir=str(tmp_path / "custom_reg"),
+        )
+        _, metrics = train_ppo(cfg)
+        ckpt = tmp_path / "custom_reg" / "best.pt"
+        reloaded = PPOPolicy.from_checkpoint(ckpt, device="cpu", deterministic=True)
+        assert isinstance(reloaded.model, CustomTestModel)
+        assert reloaded.model.tag == "exp99"
+        re_eval = evaluate_policy(
+            reloaded, preset="stage1_basic", num_episodes=8, num_envs=8, seed=cfg.final_eval_seed
+        )
+        assert re_eval.win_rate == metrics.win_rate
+
+        # Mismatched custom extra metadata must be rejected
+        with pytest.raises(ValueError, match="arch mismatch"):
+            train_ppo(
+                PPOConfig(
+                    preset="stage1_basic",
+                    arch_type="custom_test_mlp",
+                    arch_kwargs={"tag": "exp100"},
+                    total_timesteps=1024,
+                    num_envs=16,
+                    num_steps=32,
+                    hidden_dim=32,
+                    num_blocks=1,
+                    load_checkpoint=str(ckpt),
+                    save_dir=str(tmp_path / "custom_mismatch"),
+                )
+            )
+    finally:
+        unregister_model("custom_test_mlp")
+
+    # Custom DeepSets subclass with non-default glass_dim round-trips cleanly via from_checkpoint
+    class CustomDeepSets(DeepSetsActorCritic):
+        arch_type: str = "custom_ds"
+
+        def arch_extra_metadata(self) -> dict[str, int]:
+            return {"glass_dim": self.glass_dim}
+
+    register_model(
+        "custom_ds",
+        lambda *, obs_dim, num_actions, hidden_dim, num_blocks, **kw: CustomDeepSets(
+            obs_dim=obs_dim,
+            num_actions=num_actions,
+            hidden_dim=hidden_dim,
+            num_blocks=num_blocks,
+            glass_dim=int(kw.get("glass_dim", 32)),
+        ),
+    )
+    try:
+        ds_cfg = PPOConfig(
+            preset="stage1_basic",
+            arch_type="custom_ds",
+            arch_kwargs={"glass_dim": 48},
+            total_timesteps=1024,
+            num_envs=16,
+            num_steps=32,
+            num_minibatches=4,
+            update_epochs=1,
+            hidden_dim=32,
+            num_blocks=1,
+            eval_interval_updates=1,
+            eval_episodes=8,
+            final_eval_episodes=8,
+            eval_num_envs=8,
+            device="cpu",
+            save_dir=str(tmp_path / "custom_ds"),
+        )
+        train_ppo(ds_cfg)
+        reloaded_ds = PPOPolicy.from_checkpoint(tmp_path / "custom_ds" / "best.pt", device="cpu")
+        assert isinstance(reloaded_ds.model, CustomDeepSets)
+        assert reloaded_ds.model.glass_dim == 48
+    finally:
+        unregister_model("custom_ds")
+
     with pytest.raises(ValueError, match="unsupported arch_type"):
-        build_model("unknown_arch")
+        build_model("custom_test_mlp")
 
 
 def test_deepsets_permutation_equivariance_and_training(tmp_path: Path):

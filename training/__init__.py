@@ -19,15 +19,17 @@ if TYPE_CHECKING:
     )
     from training.ppo import (
         DeepSetsActorCritic as DeepSetsActorCritic,
-        EntityTransformerActorCritic as EntityTransformerActorCritic,
         MaskedActorCritic as MaskedActorCritic,
         PPOConfig as PPOConfig,
         PPOPolicy as PPOPolicy,
         build_model as build_model,
         compute_gae as compute_gae,
+        register_model as register_model,
+        registered_model_types as registered_model_types,
         resolve_device as resolve_device,
         save_checkpoint as save_checkpoint,
         train_ppo as train_ppo,
+        unregister_model as unregister_model,
     )
 
 __all__ = [
@@ -35,7 +37,6 @@ __all__ = [
     "BatchPolicy",
     "ComboHeuristicPolicy",
     "DeepSetsActorCritic",
-    "EntityTransformerActorCritic",
     "EvalMetrics",
     "MaskedActorCritic",
     "PPOConfig",
@@ -46,9 +47,12 @@ __all__ = [
     "compute_gae",
     "evaluate_policy",
     "format_metrics_table",
+    "register_model",
+    "registered_model_types",
     "resolve_device",
     "save_checkpoint",
     "train_ppo",
+    "unregister_model",
 ]
 
 
@@ -69,15 +73,17 @@ def __getattr__(name: str):
         return getattr(eval_harness, name)
     if name in (
         "DeepSetsActorCritic",
-        "EntityTransformerActorCritic",
         "MaskedActorCritic",
         "PPOConfig",
         "PPOPolicy",
         "build_model",
         "compute_gae",
+        "register_model",
+        "registered_model_types",
         "resolve_device",
         "save_checkpoint",
         "train_ppo",
+        "unregister_model",
     ):
         from training import ppo
 

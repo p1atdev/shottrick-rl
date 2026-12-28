@@ -1,0 +1,179 @@
+# PGST Core Battle Configuration (Phase 0, Rev 2)
+# Values marked `[Verify]` should be cross-checked against Steam Ver 1.0.2.
+# Standard nested TOML tables are used for full `serde` compatibility (`#[serde(deny_unknown_fields)]`).
+
+[match_rules]
+player_limit = 50
+femme_limit = 50
+initial_coins = 100
+max_coins = 999
+initial_hand_size = 2
+max_hand_size = 6                     # [Verify]
+max_turns = 100                       # Episode truncation safeguard (turns)
+max_steps_per_episode = 1000          # Episode truncation safeguard (RL steps)
+max_tricks_per_turn = 20              # Prevent unbounded ResettingShot loops
+overkill_margin = 10                  # [Verified] femme_intox >= femme_limit + 10
+last_call_reset_margin = 6            # [Verified] reset to femme_limit - 6
+femme_blessing_limit_penalty = 10     # [Verified]
+femme_blessing_breakthrough_exempt = false  # [Verify]
+femme_lethal_before_blessing_penalty = false # [Verify]
+max_glass_abv = 99                    # [Verified]
+clamp_intox_zero = true               # [Verify]
+clamp_liver_drink_zero = true         # [Verify] Positive drink reduced by Liver clamps at 0
+cap_abv_after_rule_mult = false       # [Verify] Whether 99 cap applies after Double/Triple
+can_discard_bad_buzz = false          # [Verify] Fallback always allows if no other cards exist
+water_blessable = false               # [Verify] Whether Demon's Blessing applies to Water(-3)
+two_hand_halve_round_up = false       # [Verify] false = floor, true = ceil
+decree_affects_pukey_kiss = true      # [Verify]
+bad_buzz_affects_water = true         # [Verify]
+bell_resolve_before_pick = false      # [Verify] false avoids pre-pick RNG leakage
+heaven_hell_reveals_original = false  # [Verify]
+heaven_hell_resets_blessing = false   # [Verify]
+brain_fog_affects_pukey_kiss = true   # [Verify]
+pukey_kiss_wipe_after_draw = true     # [Verify]
+pukey_kiss_clears_passives = false    # [Verify]
+resetting_shot_requires_other_card = true # [Verify]
+auto_skip_trivial_phases = true       # RL efficiency flag
+
+[femme]
+tricks_enabled = true
+drinks_per_trick = 3                  # [Verified]
+max_active_tricks = 1                 # 1 early game, 2 late game / 99 Showdowns
+ai_mode = "uniform_random"            # "uniform_random" | "public_heuristic" | "omniscient" [Verify]
+chaser_guaranteed_one = true          # [Verify]
+spirytus_guaranteed_one = true        # [Verify]
+astaquila_guaranteed_one = true       # [Verify]
+
+[economy]
+free_bottle_changes_per_match = 1     # [Verified]
+bottle_change_cost = 20               # [Verify]
+bottle_change_cost_step = 0           # [Verify] Escalation per extra change in same turn
+femme_trick_change_cost = 30          # [Verify]
+max_changes_per_phase = 5             # Prevent infinite loops
+trick_tax_cost = 20                   # [Verify]
+win_coin_reward = 50                  # [Verify]
+draw_coin_reward = 20                 # [Verify]
+overkill_coin_reward = 50             # [Verify]
+discard_coin_reward = 10              # [Verify]
+
+[drinks]
+# Base ABVs [Verified]
+hellquila = 5
+belphemide = 1
+sata_vodka = 5
+mamontlow = 5
+belzebabon = 5
+luciferbuxan = 1
+leviavitt = 5
+asmolet = 1
+water = -3
+hell_spirytus = 9
+# Spawn weights for IDs 0..=9 (0.0 = excluded from base bottle pool)
+# Order: hellquila, belphemide, sata_vodka, mamontlow, belzebabon, luciferbuxan, leviavitt, asmolet, water, hell_spirytus
+drink_weights = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0]
+allow_duplicate_bottles = true        # [Verify]
+hell_spirytus_draws_card = false      # [Verify]
+
+[tricks]
+# Max unlocked level per trick (0 = locked, 1..4 = Lv1..LvMAX)
+# Order: Check, TwoHand, CoolOff, Blessing, Bell, Breakthrough, Doping, HeavenHell, PukeyKiss, ResettingShot
+unlocked_max_levels = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+
+# Required intoxication thresholds [Verified]
+check_req        = [1, 13, 25, 37]
+two_hand_req     = [2, 14, 26, 38]
+cool_off_req     = [2, 14, 26, 38]
+blessing_req     = [10, 22, 34, 46]
+bell_req         = [10, 22, 34, 46]
+breakthrough_req = [2, 14, 26, 38]
+doping_req       = [1, 13, 25, 37]
+heaven_hell_req  = [2, 14, 26, 38]
+resetting_req    = [2, 14, 26, 38]
+pukey_kiss_limit_offset = [4, 3, 2, 1] # [Verified] req = max(1, player_limit - offset)
+
+# Effect parameters
+check_extra_reveal_prob  = [0.0, 0.30, 0.60, 0.90] # [Verified]
+two_hand_halve_prob      = [0.0, 0.10, 0.25, 0.50] # [Verified]
+cool_off_intox_reduce    = [8, 8, 8, 10]           # [Verified]
+cool_off_limit_reduce    = [3, 2, 1, 1]            # [Verified]
+blessing_multiplier      = [2, 3, 4, 5]            # [Verified]
+bell_success_prob        = [0.50, 0.70, 0.85, 1.0] # Lv1,2,4 [Verified], Lv3 [Verify]
+breakthrough_check_prob  = [0.0, 0.50, 1.0, 1.0]   # [Verified]
+breakthrough_check_count = [0, 1, 1, 2]            # [Verified]
+doping_liver_reduce      = [1, 2, 3, 4]            # [Verified]
+doping_liver_turns       = 2                       # [Verified]
+heaven_hell_skill_prob   = [0.55, 0.75, 0.90, 0.98]# [Configurable] Player timing skill per Lv
+pukey_kiss_kept_checks   = [0, 1, 2, 3]            # [Verify]
+resetting_check_prob     = [0.0, 0.30, 0.60, 1.0]  # [Verify]
+bad_buzz_delta           = 3                       # [Verify]
+bad_buzz_turns           = 2                       # [Verify] 0 = permanent until end of match
+brain_fog_req_add        = 20                      # [Verified]
+
+[rewards]
+win = 1.0
+loss = -1.0
+draw = 0.0
+overkill_bonus = 0.2
+optional_action_penalty = -0.001      # Applied only to rerolls & non-advancing trick plays
+turn_penalty = 0.0
+coin_delta_weight = 0.0
+
+[observation]
+include_bayesian_features = true
+
+[showdown]
+enabled = false
+total_rounds = 99
+initial_lives = 3                     # Candles (LEVEL 10+) [Verified]
+femme_limit_start = 30
+femme_limit_end = 400                 # Scales toward ~400 by Round 99 [Verified]
+skip_5_cost = 400                     # [Verified]
+skip_10_cost = 800                    # [Verified]
+round_progress_reward = 0.05
+life_lost_penalty = -0.25
+reset_player_limit_each_round = false # CoolOff/FemmeBlessing limit penalties persist [Verified]
+
+# --- Curriculum Presets (Nested TOML Tables for serde) ---
+
+[presets.stage1_basic.match_rules]
+player_limit = 30
+femme_limit = 30
+initial_hand_size = 1
+
+[presets.stage1_basic.femme]
+tricks_enabled = false
+
+[presets.stage1_basic.drinks]
+# Hellquila (+5) and Water (-3) so Check has real information value (C4 fix)
+drink_weights = [2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0]
+
+[presets.stage1_basic.tricks]
+unlocked_max_levels = [4, 4, 4, 0, 0, 0, 0, 0, 0, 0]
+
+[presets.stage2_full_tricks.match_rules]
+player_limit = 50
+femme_limit = 50
+
+[presets.stage2_full_tricks.femme]
+tricks_enabled = false
+
+[presets.stage3_full_battle.match_rules]
+player_limit = 50
+femme_limit = 60
+
+[presets.stage3_full_battle.femme]
+tricks_enabled = true
+max_active_tricks = 2
+
+[presets.stage4_99_showdowns.match_rules]
+player_limit = 50
+femme_limit = 30
+max_turns = 8000
+max_steps_per_episode = 32000
+
+[presets.stage4_99_showdowns.femme]
+tricks_enabled = true
+max_active_tricks = 2
+
+[presets.stage4_99_showdowns.showdown]
+enabled = true

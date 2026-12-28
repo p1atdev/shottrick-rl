@@ -1,0 +1,726 @@
+"""Action-Masked PPO trainer and inference policy for PUKEY GODDESS SHOT TRICK (PGST)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import time
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+import numpy as np
+import torch
+import torch.nn as nn
+from torch.nn import functional as F
+
+from pgstrl import NUM_ACTIONS, OBS_DIM, OUTCOME_WIN, PgstVecEnv, StepBuffers
+from training.eval_harness import EvalMetrics, evaluate_policy, format_metrics_table
+
+
+def _orthogonal_init(layer: nn.Linear, gain: float = math.sqrt(2.0)) -> nn.Linear:
+    nn.init.orthogonal_(layer.weight, gain=gain)
+    nn.init.constant_(layer.bias, 0.0)
+    return layer
+
+
+def resolve_device(requested: str | torch.device) -> torch.device:
+    if isinstance(requested, torch.device):
+        return requested
+    if requested == "auto":
+        if torch.cuda.is_available():
+            return torch.device("cuda")
+        # For compact MLPs (hidden=256) with Rust VecEnv, Apple Silicon CPU Accelerate
+        # avoids per-step CPU<->MPS synchronization overhead and runs fastest end-to-end.
+        return torch.device("cpu")
+    return torch.device(requested)
+
+
+def compute_gae(
+    rewards: torch.Tensor,
+    values: torch.Tensor,
+    dones: torch.Tensor,
+    next_value: torch.Tensor,
+    gamma: float,
+    gae_lambda: float,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Compute exact GAE advantages & returns `(advantages, returns)` for `(T, N)` rollouts."""
+    num_steps = rewards.shape[0]
+    advantages = torch.zeros_like(rewards)
+    last_gae = torch.zeros_like(next_value)
+    for t in reversed(range(num_steps)):
+        next_nonterminal = 1.0 - dones[t]
+        next_val = next_value if t == num_steps - 1 else values[t + 1]
+        delta = rewards[t] + gamma * next_val * next_nonterminal - values[t]
+        last_gae = delta + gamma * gae_lambda * next_nonterminal * last_gae
+        advantages[t] = last_gae
+    returns = advantages + values
+    return advantages, returns
+
+
+class ResidualBlock(nn.Module):
+    def __init__(self, hidden_dim: int) -> None:
+        super().__init__()
+        self.norm1 = nn.LayerNorm(hidden_dim)
+        self.fc1 = _orthogonal_init(nn.Linear(hidden_dim, hidden_dim))
+        self.norm2 = nn.LayerNorm(hidden_dim)
+        self.fc2 = _orthogonal_init(nn.Linear(hidden_dim, hidden_dim))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        h = F.silu(self.fc1(self.norm1(x)))
+        h = self.fc2(self.norm2(h))
+        return x + F.silu(h)
+
+
+class MaskedActorCritic(nn.Module):
+    """Residual LayerNorm MLP Actor-Critic with numerically exact `-inf` action masking."""
+
+    def __init__(
+        self,
+        obs_dim: int = OBS_DIM,
+        num_actions: int = NUM_ACTIONS,
+        hidden_dim: int = 256,
+        num_blocks: int = 2,
+    ) -> None:
+        super().__init__()
+        self.obs_dim = obs_dim
+        self.num_actions = num_actions
+        self.hidden_dim = hidden_dim
+        self.num_blocks = num_blocks
+
+        self.in_proj = _orthogonal_init(nn.Linear(obs_dim, hidden_dim))
+        self.in_norm = nn.LayerNorm(hidden_dim)
+        self.blocks = nn.ModuleList([ResidualBlock(hidden_dim) for _ in range(num_blocks)])
+
+        self.actor_head = nn.Sequential(
+            nn.LayerNorm(hidden_dim),
+            _orthogonal_init(nn.Linear(hidden_dim, hidden_dim)),
+            nn.SiLU(),
+            _orthogonal_init(nn.Linear(hidden_dim, num_actions), gain=0.01),
+        )
+        self.critic_head = nn.Sequential(
+            nn.LayerNorm(hidden_dim),
+            _orthogonal_init(nn.Linear(hidden_dim, hidden_dim)),
+            nn.SiLU(),
+            _orthogonal_init(nn.Linear(hidden_dim, 1), gain=1.0),
+        )
+
+    def _features(self, obs: torch.Tensor) -> torch.Tensor:
+        h = F.silu(self.in_norm(self.in_proj(obs)))
+        for block in self.blocks:
+            h = block(h)
+        return h
+
+    def forward(self, obs: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        h = self._features(obs)
+        logits = self.actor_head(h)
+        value = self.critic_head(h).squeeze(-1)
+        return logits, value
+
+    def get_value(self, obs: torch.Tensor) -> torch.Tensor:
+        return self.critic_head(self._features(obs)).squeeze(-1)
+
+    @staticmethod
+    def _masked_dist_tensors(
+        logits: torch.Tensor,
+        action_masks: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Exact `-inf` masked distribution safe for arbitrary logit scales, fp16/bf16, and autograd."""
+        has_legal = action_masks.any(dim=-1, keepdim=True)
+        safe_mask = torch.where(has_legal, action_masks, torch.ones_like(action_masks))
+
+        # Using -inf lets F.log_softmax subtract the exact max over LEGAL logits only,
+        # never leaking illegal actions even if legal logits are -2e9 or fp16.
+        masked_logits = logits.masked_fill(~safe_mask, float("-inf"))
+        log_probs = F.log_softmax(masked_logits, dim=-1)
+        safe_log_probs = log_probs.masked_fill(~safe_mask, 0.0)
+        probs = torch.where(safe_mask, safe_log_probs.exp(), torch.zeros_like(safe_log_probs))
+        # Zero illegal log_probs BEFORE multiplying so 0 * (-inf) = NaN never occurs in fwd or bwd!
+        entropy = -(probs * safe_log_probs).sum(dim=-1)
+        return probs, log_probs, entropy, masked_logits
+
+    @staticmethod
+    def masked_log_probs_and_entropy(
+        logits: torch.Tensor,
+        action_masks: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        probs, log_probs, entropy, _ = MaskedActorCritic._masked_dist_tensors(logits, action_masks)
+        return probs, log_probs, entropy
+
+    def act_and_value(
+        self,
+        obs: torch.Tensor,
+        action_masks: torch.Tensor,
+        action: torch.Tensor | None = None,
+        deterministic: bool = False,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        logits, value = self.forward(obs)
+        probs, log_probs, entropy, masked_logits = self._masked_dist_tensors(logits, action_masks)
+
+        if action is None:
+            if deterministic:
+                action = masked_logits.argmax(dim=-1)
+            else:
+                probs_norm = probs / probs.sum(dim=-1, keepdim=True).clamp_min(1e-12)
+                action = torch.multinomial(probs_norm, num_samples=1).squeeze(-1)
+
+        chosen_logprob = log_probs.gather(-1, action.unsqueeze(-1)).squeeze(-1)
+        return action, chosen_logprob, entropy, value
+
+
+def _load_compatible_state_dict(
+    model: MaskedActorCritic,
+    ckpt: dict,
+) -> bool:
+    """Load checkpoint weights into `model`, seamlessly upgrading legacy `(131, 45)` -> `(134, 48)`.
+
+    Returns `True` if a legacy dimension upgrade was applied, `False` on exact match.
+    Raises `ValueError` on any incompatible architecture.
+    """
+    ckpt_arch = ckpt.get("arch")
+    expected_arch = {
+        "obs_dim": model.obs_dim,
+        "num_actions": model.num_actions,
+        "hidden_dim": model.hidden_dim,
+        "num_blocks": model.num_blocks,
+    }
+    if ckpt_arch == expected_arch:
+        model.load_state_dict(ckpt["model_state_dict"])
+        return False
+
+    # Allow clean zero-padded upgrade from Phase 4 (131, 45) -> Phase 5 (134, 48)
+    if (
+        isinstance(ckpt_arch, dict)
+        and ckpt_arch.get("hidden_dim") == model.hidden_dim
+        and ckpt_arch.get("num_blocks") == model.num_blocks
+        and ckpt_arch.get("obs_dim") == 131
+        and ckpt_arch.get("num_actions") == 45
+        and model.obs_dim == 134
+        and model.num_actions == 48
+    ):
+        src = ckpt["model_state_dict"]
+        dst = model.state_dict()
+        for k, v in src.items():
+            if k == "in_proj.weight":
+                # Zero-pad new obs columns 131..134 so stage 1..3 outputs remain bit-identical.
+                dst[k].zero_()
+                dst[k][:, :131].copy_(v)
+            elif k == "actor_head.3.weight":
+                dst[k][:45].copy_(v)
+            elif k == "actor_head.3.bias":
+                dst[k][:45].copy_(v)
+                dst[k][45:].zero_()
+            else:
+                dst[k].copy_(v)
+        model.load_state_dict(dst)
+        return True
+
+    raise ValueError(
+        f"checkpoint arch mismatch: checkpoint has {ckpt_arch}, expected {expected_arch}"
+    )
+
+
+class PPOPolicy:
+    """`BatchPolicy` wrapper around `MaskedActorCritic` for evaluation & replay."""
+
+    def __init__(
+        self,
+        model: MaskedActorCritic,
+        *,
+        device: str | torch.device = "cpu",
+        deterministic: bool = True,
+        name: str = "ppo",
+    ) -> None:
+        self.device = resolve_device(device)
+        self.model = model.to(self.device)
+        self.deterministic = deterministic
+        self.name = name
+
+    @classmethod
+    def from_checkpoint(
+        cls,
+        path: str | Path,
+        *,
+        device: str | torch.device = "cpu",
+        deterministic: bool = True,
+        name: str | None = None,
+    ) -> PPOPolicy:
+        resolved = resolve_device(device)
+        ckpt = torch.load(path, map_location=resolved, weights_only=True)
+        arch = ckpt.get("arch")
+        if not isinstance(arch, dict):
+            raise ValueError(f"invalid checkpoint: missing arch metadata in {path}")
+        model = MaskedActorCritic(
+            obs_dim=OBS_DIM,
+            num_actions=NUM_ACTIONS,
+            hidden_dim=arch["hidden_dim"],
+            num_blocks=arch["num_blocks"],
+        ).to(resolved)
+        _load_compatible_state_dict(model, ckpt)
+        model.eval()
+        return cls(
+            model,
+            device=resolved,
+            deterministic=deterministic,
+            name=name or Path(path).stem,
+        )
+
+    @torch.no_grad()
+    def act(
+        self,
+        obs: np.ndarray,
+        action_masks: np.ndarray,
+        rng: np.random.Generator,
+    ) -> np.ndarray:
+        obs_t = torch.as_tensor(np.ascontiguousarray(obs), dtype=torch.float32, device=self.device)
+        mask_t = torch.as_tensor(
+            np.ascontiguousarray(action_masks), dtype=torch.bool, device=self.device
+        )
+        logits, _ = self.model.forward(obs_t)
+        probs, _, _, masked_logits = MaskedActorCritic._masked_dist_tensors(logits, mask_t)
+        if self.deterministic:
+            return masked_logits.argmax(dim=-1).cpu().numpy().astype(np.int64)
+
+        # Deterministic rng-driven inverse-CDF sampling so stochastic evals are 100% reproducible.
+        p_np = probs.cpu().numpy().astype(np.float64)
+        p_sum = np.maximum(p_np.sum(axis=-1, keepdims=True), 1e-12)
+        cdf = np.cumsum(p_np / p_sum, axis=-1)
+        cdf[:, -1] = 1.0
+        u = rng.random((obs.shape[0], 1), dtype=np.float64)
+        return (u < cdf).argmax(axis=-1).astype(np.int64)
+
+
+@dataclass
+class PPOConfig:
+    preset: str = "stage3_full_battle"
+    config_path: str | None = None
+    config_toml: str | None = None
+    total_timesteps: int = 2_000_000
+    num_envs: int = 256
+    num_steps: int = 64
+    num_minibatches: int = 8
+    update_epochs: int = 4
+    learning_rate: float = 3e-4
+    lr_end: float = 3e-5
+    gamma: float = 0.995
+    gae_lambda: float = 0.95
+    clip_coef: float = 0.2
+    ent_coef_start: float = 0.02
+    ent_coef_end: float = 0.002
+    vf_coef: float = 0.5
+    max_grad_norm: float = 0.5
+    target_kl: float | None = 0.03
+    hidden_dim: int = 256
+    num_blocks: int = 2
+    seed: int = 42
+    eval_interval_updates: int = 20
+    eval_episodes: int = 500
+    final_eval_episodes: int | None = None
+    eval_num_envs: int = 128
+    eval_seed: int = 100_000
+    final_eval_seed: int = 200_000
+    device: str = "auto"
+    num_threads: int | None = None
+    load_checkpoint: str | None = None
+    resume: bool = False
+    save_dir: str = "runs/ppo"
+
+
+def save_checkpoint(
+    path: Path,
+    model: MaskedActorCritic,
+    optimizer: torch.optim.Optimizer,
+    cfg: PPOConfig,
+    global_step: int,
+    eval_metrics: EvalMetrics | None = None,
+) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "arch": {
+            "obs_dim": model.obs_dim,
+            "num_actions": model.num_actions,
+            "hidden_dim": model.hidden_dim,
+            "num_blocks": model.num_blocks,
+        },
+        "model_state_dict": model.state_dict(),
+        "optimizer_state_dict": optimizer.state_dict(),
+        "ppo_config": asdict(cfg),
+        "global_step": global_step,
+        "eval_win_rate": eval_metrics.win_rate if eval_metrics is not None else None,
+        "eval_mean_return": eval_metrics.mean_return if eval_metrics is not None else None,
+        "eval_mean_round_reached": (
+            eval_metrics.mean_round_reached if eval_metrics is not None else None
+        ),
+    }
+    torch.save(payload, path)
+
+
+def train_ppo(cfg: PPOConfig) -> tuple[MaskedActorCritic, EvalMetrics]:
+    """Run Action-Masked PPO training and return `(best_model, held_out_final_eval_metrics)`."""
+    if cfg.num_envs < 1 or cfg.num_steps < 1 or cfg.num_minibatches < 1:
+        raise ValueError("num_envs, num_steps, and num_minibatches must all be >= 1")
+    if cfg.total_timesteps < 1:
+        raise ValueError(f"total_timesteps must be >= 1, got {cfg.total_timesteps}")
+
+    batch_size = cfg.num_envs * cfg.num_steps
+    if batch_size % cfg.num_minibatches != 0:
+        raise ValueError(
+            f"batch_size ({batch_size}) must be divisible by num_minibatches ({cfg.num_minibatches})"
+        )
+    minibatch_size = batch_size // cfg.num_minibatches
+    if minibatch_size < 2:
+        raise ValueError(f"minibatch_size must be >= 2, got {minibatch_size}")
+
+    device = resolve_device(cfg.device)
+    torch.manual_seed(cfg.seed)
+    np.random.seed(cfg.seed)
+    num_updates = max(1, cfg.total_timesteps // batch_size)
+
+    env = PgstVecEnv(
+        num_envs=cfg.num_envs,
+        seed=cfg.seed,
+        preset=cfg.preset,
+        config_path=cfg.config_path,
+        config_toml=cfg.config_toml,
+        auto_reset=True,
+        num_threads=cfg.num_threads,
+    )
+    buf = StepBuffers.allocate(cfg.num_envs)
+    buf.observe(env)
+
+    model = MaskedActorCritic(
+        obs_dim=OBS_DIM,
+        num_actions=NUM_ACTIONS,
+        hidden_dim=cfg.hidden_dim,
+        num_blocks=cfg.num_blocks,
+    ).to(device)
+    optimizer = torch.optim.Adam(model.parameters(), lr=cfg.learning_rate, eps=1e-5)
+
+    global_step = 0
+    if cfg.load_checkpoint is not None:
+        ckpt = torch.load(cfg.load_checkpoint, map_location=device, weights_only=True)
+        upgraded = _load_compatible_state_dict(model, ckpt)
+        if cfg.resume and not upgraded and "optimizer_state_dict" in ckpt:
+            optimizer.load_state_dict(ckpt["optimizer_state_dict"])
+            global_step = int(ckpt.get("global_step", 0))
+        print(
+            f"[PPO] Loaded weights from {cfg.load_checkpoint} "
+            f"(resume={cfg.resume}, upgraded_131_to_134={upgraded})"
+        )
+
+    save_dir = Path(cfg.save_dir)
+    save_dir.mkdir(parents=True, exist_ok=True)
+    metrics_file = save_dir / "metrics.jsonl"
+    if not cfg.resume and metrics_file.exists():
+        metrics_file.unlink()
+
+    # Pre-allocated rollout storage
+    obs_buf = torch.zeros((cfg.num_steps, cfg.num_envs, OBS_DIM), dtype=torch.float32, device=device)
+    mask_buf = torch.zeros((cfg.num_steps, cfg.num_envs, NUM_ACTIONS), dtype=torch.bool, device=device)
+    act_buf = torch.zeros((cfg.num_steps, cfg.num_envs), dtype=torch.long, device=device)
+    logp_buf = torch.zeros((cfg.num_steps, cfg.num_envs), dtype=torch.float32, device=device)
+    val_buf = torch.zeros((cfg.num_steps, cfg.num_envs), dtype=torch.float32, device=device)
+
+    # Host-side pre-allocated reward/done buffers for single batched H2D transfer (Finding #8)
+    rew_cpu = np.zeros((cfg.num_steps, cfg.num_envs), dtype=np.float32)
+    done_cpu = np.zeros((cfg.num_steps, cfg.num_envs), dtype=np.float32)
+
+    best_score = -math.inf
+    best_state_dict: dict[str, torch.Tensor] | None = None
+    last_eval: EvalMetrics | None = None
+
+    start_step = global_step
+    start_time = time.perf_counter()
+
+    print(
+        f"[PPO] preset={cfg.preset} device={device} envs={cfg.num_envs} "
+        f"steps={cfg.num_steps} updates={num_updates} total_steps={num_updates * batch_size:,}"
+    )
+
+    for update in range(1, num_updates + 1):
+        frac = (update - 1) / max(1, num_updates - 1)
+        lr_now = cfg.learning_rate + frac * (cfg.lr_end - cfg.learning_rate)
+        ent_coef = cfg.ent_coef_start + frac * (cfg.ent_coef_end - cfg.ent_coef_start)
+        for pg in optimizer.param_groups:
+            pg["lr"] = lr_now
+
+        # 1. Collect rollout (batched truncation bootstrapping at rollout end)
+        model.eval()
+        ep_wins = 0
+        ep_total = 0
+        ep_ret_sum = 0.0
+        trunc_records: list[tuple[int, np.ndarray, np.ndarray]] = []
+
+        with torch.no_grad():
+            for t in range(cfg.num_steps):
+                obs_t = torch.from_numpy(buf.obs).to(device)
+                mask_t = torch.from_numpy(buf.action_masks).to(device)
+                obs_buf[t] = obs_t
+                mask_buf[t] = mask_t
+
+                action_t, logp_t, _, val_t = model.act_and_value(obs_t, mask_t)
+                act_buf[t] = action_t
+                logp_buf[t] = logp_t
+                val_buf[t] = val_t
+
+                actions_np = np.ascontiguousarray(action_t.cpu().numpy(), dtype=np.int64)
+                buf.step(env, actions_np)
+                global_step += cfg.num_envs
+
+                rew_cpu[t] = buf.rewards
+                done_np = buf.terminated | buf.truncated
+                done_cpu[t] = done_np
+
+                trunc_only = buf.truncated & (~buf.terminated)
+                if np.any(trunc_only):
+                    trunc_idx = np.flatnonzero(trunc_only)
+                    trunc_records.append((t, trunc_idx, buf.final_obs[trunc_idx].copy()))
+
+                if np.any(done_np):
+                    done_idx = np.flatnonzero(done_np)
+                    ep_total += int(done_idx.size)
+                    non_trunc_wins = (~buf.truncated[done_idx]) & (
+                        buf.ep_outcomes[done_idx] == OUTCOME_WIN
+                    )
+                    ep_wins += int(non_trunc_wins.sum())
+                    ep_ret_sum += float(buf.ep_returns[done_idx].sum())
+
+            # Single batched critic call for `next_obs` + all truncated `final_obs`!
+            if trunc_records:
+                fobs_list = [rec[2] for rec in trunc_records]
+                all_v_obs = np.concatenate([buf.obs, *fobs_list], axis=0)
+                all_vals = model.get_value(torch.from_numpy(all_v_obs).to(device))
+                next_value = all_vals[: cfg.num_envs]
+                fvals_np = all_vals[cfg.num_envs :].cpu().numpy()
+                cursor = 0
+                for t_idx, env_idxs, _ in trunc_records:
+                    k = env_idxs.size
+                    rew_cpu[t_idx, env_idxs] += cfg.gamma * fvals_np[cursor : cursor + k]
+                    cursor += k
+            else:
+                next_value = model.get_value(torch.from_numpy(buf.obs).to(device))
+
+            rew_buf = torch.from_numpy(rew_cpu).to(device)
+            done_buf = torch.from_numpy(done_cpu).to(device)
+
+            # 2. Compute exact GAE advantages & returns
+            advantages, returns = compute_gae(
+                rew_buf, val_buf, done_buf, next_value, cfg.gamma, cfg.gae_lambda
+            )
+
+        # 3. PPO optimization epochs with per-epoch KL early stopping (Finding #2)
+        model.train()
+        b_obs = obs_buf.reshape(-1, OBS_DIM)
+        b_masks = mask_buf.reshape(-1, NUM_ACTIONS)
+        b_actions = act_buf.reshape(-1)
+        b_logprobs = logp_buf.reshape(-1)
+        b_advantages = advantages.reshape(-1)
+        b_returns = returns.reshape(-1)
+        b_values = val_buf.reshape(-1)
+
+        pg_loss_acc = 0.0
+        v_loss_acc = 0.0
+        ent_acc = 0.0
+        total_mb = 0
+        last_epoch_kl = 0.0
+        early_stop = False
+
+        for _epoch in range(cfg.update_epochs):
+            perm = torch.randperm(batch_size, device=device)
+            epoch_kl_acc = 0.0
+            epoch_mb = 0
+            for start in range(0, batch_size, minibatch_size):
+                mb_idx = perm[start : start + minibatch_size]
+                _, new_logprob, entropy, new_value = model.act_and_value(
+                    b_obs[mb_idx], b_masks[mb_idx], action=b_actions[mb_idx]
+                )
+                log_ratio = new_logprob - b_logprobs[mb_idx]
+                ratio = log_ratio.exp()
+
+                with torch.no_grad():
+                    approx_kl = ((ratio - 1.0) - log_ratio).mean().item()
+
+                mb_adv = b_advantages[mb_idx]
+                adv_std = mb_adv.std(unbiased=False)
+                mb_adv = torch.where(
+                    adv_std > 1e-6,
+                    (mb_adv - mb_adv.mean()) / (adv_std + 1e-8),
+                    torch.zeros_like(mb_adv),
+                )
+
+                pg_loss1 = -mb_adv * ratio
+                pg_loss2 = -mb_adv * torch.clamp(ratio, 1.0 - cfg.clip_coef, 1.0 + cfg.clip_coef)
+                pg_loss = torch.max(pg_loss1, pg_loss2).mean()
+
+                v_clipped = b_values[mb_idx] + torch.clamp(
+                    new_value - b_values[mb_idx], -cfg.clip_coef, cfg.clip_coef
+                )
+                v_loss_unclipped = (new_value - b_returns[mb_idx]).pow(2)
+                v_loss_clipped = (v_clipped - b_returns[mb_idx]).pow(2)
+                v_loss = 0.5 * torch.max(v_loss_unclipped, v_loss_clipped).mean()
+
+                ent_loss = entropy.mean()
+                loss = pg_loss - ent_coef * ent_loss + cfg.vf_coef * v_loss
+
+                optimizer.zero_grad(set_to_none=True)
+                loss.backward()
+                nn.utils.clip_grad_norm_(model.parameters(), cfg.max_grad_norm)
+                optimizer.step()
+
+                pg_loss_acc += pg_loss.item()
+                v_loss_acc += v_loss.item()
+                ent_acc += ent_loss.item()
+                total_mb += 1
+                epoch_kl_acc += approx_kl
+                epoch_mb += 1
+
+            last_epoch_kl = epoch_kl_acc / max(1, epoch_mb)
+            if cfg.target_kl is not None and last_epoch_kl > cfg.target_kl:
+                early_stop = True
+                break
+
+        # 4. Periodic deterministic validation & checkpointing
+        should_eval = (
+            update == 1
+            or update == num_updates
+            or (cfg.eval_interval_updates > 0 and update % cfg.eval_interval_updates == 0)
+        )
+        if should_eval:
+            model.eval()
+            eval_policy = PPOPolicy(model, device=device, deterministic=True, name="ppo_det")
+            em = evaluate_policy(
+                eval_policy,
+                preset=cfg.preset,
+                config_path=cfg.config_path,
+                config_toml=cfg.config_toml,
+                num_episodes=cfg.eval_episodes,
+                num_envs=cfg.eval_num_envs,
+                seed=cfg.eval_seed,
+                num_threads=cfg.num_threads,
+            )
+            last_eval = em
+            elapsed = max(time.perf_counter() - start_time, 1e-9)
+            sps = (global_step - start_step) / elapsed
+            train_wr = (ep_wins / ep_total) if ep_total > 0 else 0.0
+            train_ret = (ep_ret_sum / ep_total) if ep_total > 0 else 0.0
+            inv_mb = 1.0 / max(1, total_mb)
+
+            rnd_str = (
+                f" rnd={em.mean_round_reached:4.1f}"
+                if (em.mean_round_reached > 1.0 or "showdown" in cfg.preset)
+                else ""
+            )
+            print(
+                f"upd={update:4d}/{num_updates} step={global_step:9,d} sps={sps:8,.0f} | "
+                f"val_win={em.win_rate*100:5.1f}% ok={em.overkill_rate*100:4.1f}% "
+                f"ret={em.mean_return:+.3f} len={em.mean_ep_len:4.1f}{rnd_str} | "
+                f"tr_win={train_wr*100:5.1f}% ent={ent_acc*inv_mb:.3f} kl={last_epoch_kl:.4f}"
+                f"{' [KL-stop]' if early_stop else ''}"
+            )
+
+            rec = {
+                "update": update,
+                "global_step": global_step,
+                "sps": sps,
+                "val_win_rate": em.win_rate,
+                "val_overkill_rate": em.overkill_rate,
+                "val_mean_return": em.mean_return,
+                "val_mean_ep_len": em.mean_ep_len,
+                "val_mean_round_reached": em.mean_round_reached,
+                "train_win_rate": train_wr,
+                "train_mean_return": train_ret,
+                "pg_loss": pg_loss_acc * inv_mb,
+                "v_loss": v_loss_acc * inv_mb,
+                "entropy": ent_acc * inv_mb,
+                "approx_kl": last_epoch_kl,
+            }
+            with metrics_file.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(rec) + "\n")
+
+            save_checkpoint(save_dir / "latest.pt", model, optimizer, cfg, global_step, em)
+            score = em.mean_return
+            if best_state_dict is None or score > best_score:
+                best_score = score
+                best_state_dict = {
+                    k: v.detach().cpu().clone() for k, v in model.state_dict().items()
+                }
+                save_checkpoint(save_dir / "best.pt", model, optimizer, cfg, global_step, em)
+
+    # Restore best checkpoint and evaluate once on held-out `final_eval_seed` (Finding #4)
+    if best_state_dict is not None:
+        model.load_state_dict({k: v.to(device) for k, v in best_state_dict.items()})
+    model.eval()
+    final_eps = cfg.final_eval_episodes if cfg.final_eval_episodes is not None else cfg.eval_episodes
+    best_pol = PPOPolicy(model, device=device, deterministic=True, name="ppo_best")
+    final_eval = evaluate_policy(
+        best_pol,
+        preset=cfg.preset,
+        config_path=cfg.config_path,
+        config_toml=cfg.config_toml,
+        num_episodes=final_eps,
+        num_envs=cfg.eval_num_envs,
+        seed=cfg.final_eval_seed,
+        num_threads=cfg.num_threads,
+    )
+    return model, final_eval
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Train Action-Masked PPO on PGST")
+    parser.add_argument("--preset", type=str, default="stage3_full_battle")
+    parser.add_argument("--config-path", type=str, default=None)
+    parser.add_argument("--total-timesteps", type=int, default=2_000_000)
+    parser.add_argument("--num-envs", type=int, default=256)
+    parser.add_argument("--num-steps", type=int, default=64)
+    parser.add_argument("--num-minibatches", type=int, default=8)
+    parser.add_argument("--update-epochs", type=int, default=4)
+    parser.add_argument("--lr", type=float, default=3e-4)
+    parser.add_argument("--lr-end", type=float, default=3e-5)
+    parser.add_argument("--gamma", type=float, default=0.995)
+    parser.add_argument("--ent-start", type=float, default=0.02)
+    parser.add_argument("--ent-end", type=float, default=0.002)
+    parser.add_argument("--hidden-dim", type=int, default=256)
+    parser.add_argument("--num-blocks", type=int, default=2)
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--eval-interval", type=int, default=20)
+    parser.add_argument("--eval-episodes", type=int, default=500)
+    parser.add_argument("--final-eval-episodes", type=int, default=1000)
+    parser.add_argument("--device", type=str, default="auto")
+    parser.add_argument("--num-threads", type=int, default=None)
+    parser.add_argument("--load-checkpoint", type=str, default=None)
+    parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--save-dir", type=str, default="runs/ppo")
+    args = parser.parse_args()
+
+    cfg = PPOConfig(
+        preset=args.preset,
+        config_path=args.config_path,
+        total_timesteps=args.total_timesteps,
+        num_envs=args.num_envs,
+        num_steps=args.num_steps,
+        num_minibatches=args.num_minibatches,
+        update_epochs=args.update_epochs,
+        learning_rate=args.lr,
+        lr_end=args.lr_end,
+        gamma=args.gamma,
+        ent_coef_start=args.ent_start,
+        ent_coef_end=args.ent_end,
+        hidden_dim=args.hidden_dim,
+        num_blocks=args.num_blocks,
+        seed=args.seed,
+        eval_interval_updates=args.eval_interval,
+        eval_episodes=args.eval_episodes,
+        final_eval_episodes=args.final_eval_episodes,
+        device=args.device,
+        num_threads=args.num_threads,
+        load_checkpoint=args.load_checkpoint,
+        resume=args.resume,
+        save_dir=args.save_dir,
+    )
+    _, best_eval = train_ppo(cfg)
+    print("\n=== Final Best Checkpoint Evaluation (Held-Out Seed) ===")
+    print(format_metrics_table([best_eval]))
+
+
+if __name__ == "__main__":
+    main()

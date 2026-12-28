@@ -1,0 +1,178 @@
+"""Unit and integration tests for Phase 4 Action-Masked PPO."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+import torch
+
+from pgstrl import NUM_ACTIONS, OBS_DIM
+from training import (
+    MaskedActorCritic,
+    PPOConfig,
+    PPOPolicy,
+    compute_gae,
+    evaluate_policy,
+    train_ppo,
+)
+from training.train_curriculum import run_curriculum
+
+
+def test_masked_actor_critic_extreme_logits_fp16_and_autograd():
+    # Verify extreme -2e9 logits, fp16/bf16, single legal action, all-False mask, and zero illegal grad.
+    for dtype in (torch.float32, torch.float16, torch.bfloat16):
+        logits = torch.zeros(4, NUM_ACTIONS, dtype=dtype, requires_grad=True)
+        with torch.no_grad():
+            # Row 0: single legal action with extreme negative logit (-2e9 in fp32 / -60000 in fp16)
+            extreme = -60000.0 if dtype == torch.float16 else -2e9
+            logits[0, 7] = extreme
+            # Row 1: two legal actions
+            logits[1, 3] = 1.0
+            logits[1, 12] = -1.0
+        masks = torch.zeros(4, NUM_ACTIONS, dtype=torch.bool)
+        masks[0, 7] = True
+        masks[1, [3, 12]] = True
+        masks[2, 0] = True
+        # Row 3: all-False defensive placeholder
+
+        with torch.autograd.set_detect_anomaly(True):
+            probs, log_probs, entropy = MaskedActorCritic.masked_log_probs_and_entropy(logits, masks)
+            assert torch.all(torch.isfinite(probs))
+            assert torch.all(torch.isfinite(entropy))
+            assert abs(entropy[0].item()) < 1e-4
+            # Deterministic selection on Row 0 MUST select action 7 even when logit is -2e9!
+            _, _, _, masked_logits = MaskedActorCritic._masked_dist_tensors(logits, masks)
+            assert masked_logits[0].argmax().item() == 7
+
+            # Backward pass: illegal action logits must receive strictly zero gradient
+            loss = (log_probs[1, 3] + entropy[1]).float()
+            loss.backward()
+            assert logits.grad is not None
+            assert torch.all(torch.isfinite(logits.grad))
+            illegal_grads = logits.grad[1, ~masks[1]]
+            assert torch.all(illegal_grads == 0.0)
+
+
+def test_truncation_gae_exact_formula_and_max_turns_1_run(tmp_path: Path):
+    # Closed-form GAE check: t=0 normal, t=1 truncated with V(final_obs)=0.8 folded into r_1, t=2 new ep
+    gamma = 0.99
+    lam = 0.95
+    v_final = 0.8
+    rewards = torch.tensor([[0.0], [0.2 + gamma * v_final], [1.0]], dtype=torch.float32)
+    values = torch.tensor([[0.5], [0.6], [0.3]], dtype=torch.float32)
+    dones = torch.tensor([[0.0], [1.0], [1.0]], dtype=torch.float32)
+    next_val = torch.tensor([0.9], dtype=torch.float32)
+
+    adv, ret = compute_gae(rewards, values, dones, next_val, gamma, lam)
+    expected_delta1 = (0.2 + gamma * v_final) - 0.6
+    expected_delta0 = (0.0 + gamma * 0.6) - 0.5
+    expected_adv0 = expected_delta0 + gamma * lam * expected_delta1
+    expected_adv2 = 1.0 - 0.3
+
+    assert abs(adv[1, 0].item() - expected_delta1) < 1e-6
+    assert abs(adv[0, 0].item() - expected_adv0) < 1e-6
+    assert abs(adv[2, 0].item() - expected_adv2) < 1e-6
+    assert abs(ret[0, 0].item() - (expected_adv0 + 0.5)) < 1e-6
+
+    # Integration check: max_turns = 1 exercises batched final_obs truncation path in train_ppo
+    base_toml = Path("specs/default_config.toml").read_text(encoding="utf-8")
+    trunc_toml = base_toml.replace("max_turns = 100", "max_turns = 1")
+    cfg = PPOConfig(
+        preset="stage1_basic",
+        config_toml=trunc_toml,
+        total_timesteps=2048,
+        num_envs=32,
+        num_steps=32,
+        num_minibatches=4,
+        update_epochs=2,
+        hidden_dim=32,
+        num_blocks=1,
+        eval_interval_updates=1,
+        eval_episodes=32,
+        eval_num_envs=16,
+        device="cpu",
+        save_dir=str(tmp_path / "ppo_trunc"),
+    )
+    _, metrics = train_ppo(cfg)
+    assert metrics.trunc_rate > 0.5
+
+
+def test_ppo_smoke_training_exact_checkpoint_roundtrip_and_curriculum_handoff(tmp_path: Path):
+    cfg = PPOConfig(
+        preset="stage1_basic",
+        total_timesteps=32_768,
+        num_envs=64,
+        num_steps=32,
+        num_minibatches=4,
+        update_epochs=2,
+        hidden_dim=64,
+        num_blocks=1,
+        eval_interval_updates=8,
+        eval_episodes=100,
+        final_eval_episodes=100,
+        eval_num_envs=32,
+        eval_seed=100_000,
+        final_eval_seed=200_000,
+        device="auto",
+        save_dir=str(tmp_path / "ppo_smoke"),
+    )
+    _, metrics = train_ppo(cfg)
+    assert metrics.win_rate > 0.65, f"PPO failed to learn stage1_basic: {metrics.win_rate}"
+    best_ckpt = tmp_path / "ppo_smoke" / "best.pt"
+    assert best_ckpt.exists()
+
+    # Exact bit-identical round-trip with device="auto" on same held-out seed!
+    loaded = PPOPolicy.from_checkpoint(best_ckpt, device="auto", deterministic=True)
+    re_eval = evaluate_policy(
+        loaded, preset="stage1_basic", num_episodes=100, num_envs=32, seed=cfg.final_eval_seed
+    )
+    assert re_eval.win_rate == metrics.win_rate
+    assert re_eval.mean_return == metrics.mean_return
+
+    # Stochastic PPOPolicy must be 100% reproducible given identical eval seed (uses rng)
+    stoch = PPOPolicy.from_checkpoint(best_ckpt, device="cpu", deterministic=False)
+    s1 = evaluate_policy(stoch, preset="stage1_basic", num_episodes=64, num_envs=16, seed=99)
+    s2 = evaluate_policy(stoch, preset="stage1_basic", num_episodes=64, num_envs=16, seed=99)
+    assert s1.win_rate == s2.win_rate
+    assert s1.mean_return == s2.mean_return
+
+    # Mismatched arch checkpoint load must raise clear ValueError
+    bad_cfg = PPOConfig(
+        preset="stage2_full_tricks",
+        total_timesteps=2048,
+        num_envs=32,
+        num_steps=32,
+        hidden_dim=128,  # Mismatch vs 64
+        num_blocks=1,
+        load_checkpoint=str(best_ckpt),
+        save_dir=str(tmp_path / "bad_arch"),
+    )
+    with pytest.raises(ValueError, match="arch mismatch"):
+        train_ppo(bad_cfg)
+
+    # Curriculum runner smoke test (skip stage 3 via 0 steps)
+    rows = run_curriculum(
+        save_root=tmp_path / "curr",
+        stage_steps=(2048, 2048, 0),
+        num_envs=32,
+        num_steps=32,
+        hidden_dim=32,
+        num_blocks=1,
+        device="cpu",
+        val_episodes=32,
+        final_eval_episodes=32,
+    )
+    # 2 active stages * (3 baselines + 1 PPO) = 8 rows
+    assert len(rows) == 8
+
+    # MPS parity check if available
+    if torch.backends.mps.is_available():
+        loaded_mps = PPOPolicy.from_checkpoint(best_ckpt, device="mps", deterministic=True)
+        obs = np.zeros((4, OBS_DIM), dtype=np.float32)
+        mask = np.zeros((4, NUM_ACTIONS), dtype=np.bool_)
+        mask[:, [0, 2, 4]] = True
+        a_cpu = loaded.act(obs, mask, np.random.default_rng(0))
+        a_mps = loaded_mps.act(obs, mask, np.random.default_rng(0))
+        np.testing.assert_array_equal(a_cpu, a_mps)

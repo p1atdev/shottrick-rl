@@ -17,6 +17,7 @@ from training import (
     format_metrics_table,
     train_ppo,
 )
+from training.html_replay import export_html_replay, record_episode, render_replay_html
 from training.replay import analyze_strategy, load_policy, replay_episode
 
 
@@ -137,3 +138,36 @@ def test_replay_and_strategy_analyzer_including_ppo_and_stateful_hooks(tmp_path:
     assert buf.action_masks.shape == (1, NUM_ACTIONS)
     assert buf.obs[0, 133] == 1.0  # showdown_enabled
     assert buf.obs[0, 132] == 1.0  # initial_lives full
+
+    # Structured inspect_slot + HTML replay exporter round-trip (baseline & PPO)
+    snap = env_rt.inspect_slot(0)
+    assert snap["round"] == 1
+    assert snap["lives"] == 3
+    assert snap["truncated"] is False
+    assert snap["doping_pending_count"] == 0
+    assert isinstance(snap["hand"], list)
+    with pytest.raises(ValueError):
+        env_rt.inspect_slot(1)
+
+    rec_base = record_episode(pol, preset="stage1_basic", seed=11, initial_step=1)
+    assert rec_base["meta"]["initial_index"] == 0
+    assert rec_base["frames"][0]["value"] is None
+    assert rec_base["frames"][-1].get("is_terminal") is True
+
+    rec = record_episode(loaded, preset="stage1_basic", seed=11)
+    assert rec["frames"][-1].get("is_terminal") is True
+    assert isinstance(rec["frames"][0]["value"], float)
+    assert len(rec["frames"][0]["top_actions"]) >= 1
+    html_out, _ = export_html_replay(
+        loaded, tmp_path / "replay_test.html", preset="stage1_basic", seed=11
+    )
+    html_text = html_out.read_text(encoding="utf-8")
+    assert "shottrick-rl Replay Viewer" in html_text
+    assert render_replay_html(rec) == html_text
+
+    # Script-tag & HTML comment injection safety in embedded JSON
+    evil_rec = dict(rec)
+    evil_rec["meta"] = {**rec["meta"], "policy_name": "<!--<script></script>"}
+    evil_html = render_replay_html(evil_rec)
+    assert "<!--<script></script>" not in evil_html
+    assert "\\u003c!--\\u003cscript\\u003e\\u003c/script\\u003e" in evil_html

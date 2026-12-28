@@ -10,7 +10,7 @@ use shottrick_core::{
 use shottrick_env::{OBS_DIM, StepBatchOut, VecEnv};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3::types::PyDict;
+use pyo3::types::{PyDict, PyList};
 use rayon::ThreadPool;
 
 type ResetOut<'py> = (Bound<'py, PyArray2<f32>>, Bound<'py, PyArray2<bool>>);
@@ -551,6 +551,191 @@ impl ShotTrickVecEnv {
             st.total_bad_buzz(),
             extra,
         ))
+    }
+
+    /// Return a structured snapshot dictionary of slot `idx` for visual replay & debugging.
+    /// Includes both public state and true hidden glass contents (for spectator god-view toggle).
+    #[pyo3(signature = (idx = 0))]
+    fn inspect_slot<'py>(&self, py: Python<'py>, idx: usize) -> PyResult<Bound<'py, PyDict>> {
+        let Some(st) = self.inner.get_state(idx) else {
+            return Err(PyValueError::new_err(format!(
+                "slot index {idx} out of bounds (num_envs={})",
+                self.inner.num_envs()
+            )));
+        };
+        let cfg = self.inner.config();
+        let obs_phase = st.observable_phase();
+
+        let d = PyDict::new(py);
+        d.set_item("round", st.round)?;
+        d.set_item("lives", st.lives)?;
+        d.set_item("turn", st.turn)?;
+        d.set_item("steps", st.steps)?;
+        d.set_item("phase", format!("{obs_phase:?}"))?;
+        d.set_item("truncated", st.truncated_phase.is_some())?;
+        d.set_item("outcome", format!("{:?}", st.outcome))?;
+        d.set_item("overkill", st.overkill)?;
+        d.set_item("player_intox", st.player_intox)?;
+        d.set_item("player_limit", st.player_limit)?;
+        d.set_item("femme_intox", st.femme_intox)?;
+        d.set_item("femme_limit", st.femme_limit)?;
+        d.set_item("overkill_margin", cfg.match_rules.overkill_margin)?;
+        d.set_item("coins", st.coins)?;
+        d.set_item("free_bottle_changes_left", st.free_bottle_changes_left)?;
+        d.set_item("abv_mult", st.abv_mult())?;
+        d.set_item("coin_mult", st.coin_mult())?;
+        d.set_item("livers", st.total_livers())?;
+        d.set_item("liver_reduce", st.liver_current_reduce(cfg))?;
+        d.set_item("bad_buzz", st.total_bad_buzz())?;
+        d.set_item("bad_buzz_add", st.bad_buzz_current_add(cfg))?;
+        d.set_item("bell_played_lv", st.bell_played_lv)?;
+        d.set_item("pukey_kiss_active_lv", st.pukey_kiss_active_lv)?;
+        d.set_item("two_hand_played_lv", st.two_hand_played_lv)?;
+        d.set_item("breakthrough_played_lv", st.breakthrough_played_lv)?;
+        d.set_item("doping_pending_count", st.doping_pending_count())?;
+        d.set_item("doping_pending_reduce", st.doping_pending_total_reduce(cfg))?;
+
+        let proposed_ft: Vec<&str> = FemmeTrick::ALL
+            .iter()
+            .filter(|&&ft| st.proposed_femme_tricks.contains(ft))
+            .map(|ft| ft.name())
+            .collect();
+        let active_ft: Vec<&str> = FemmeTrick::ALL
+            .iter()
+            .filter(|&&ft| st.active_femme_tricks.contains(ft))
+            .map(|ft| ft.name())
+            .collect();
+        d.set_item("proposed_femme_tricks", proposed_ft)?;
+        d.set_item("active_femme_tricks", active_ft)?;
+        d.set_item("restricted_trick", st.restricted_trick.map(|t| t.name()))?;
+
+        let hand_list = PyList::empty(py);
+        for &t in &TrickKind::ALL {
+            let cnt = st.active_hand[t.index()];
+            if cnt > 0 {
+                let item = PyDict::new(py);
+                item.set_item("name", t.name())?;
+                item.set_item("count", cnt)?;
+                item.set_item("level", shottrick_core::effective_trick_level(st, cfg, t))?;
+                hand_list.append(item)?;
+            }
+        }
+        d.set_item("hand", hand_list)?;
+
+        let has_bottles = matches!(
+            obs_phase,
+            shottrick_core::Phase::BottleDecision
+                | shottrick_core::Phase::TrickPhase
+                | shottrick_core::Phase::PickOneGlass
+                | shottrick_core::Phase::PickTwoGlasses
+                | shottrick_core::Phase::SmashGlass
+        );
+        let bottles_list = PyList::empty(py);
+        if has_bottles {
+            for &b in &st.offered_bottles {
+                let item = PyDict::new(py);
+                item.set_item("name", b.name())?;
+                item.set_item("base_abv", shottrick_core::base_abv_for(b, st, cfg))?;
+                bottles_list.append(item)?;
+            }
+        }
+        d.set_item("offered_bottles", bottles_list)?;
+
+        let has_glasses = matches!(
+            obs_phase,
+            shottrick_core::Phase::TrickPhase
+                | shottrick_core::Phase::PickOneGlass
+                | shottrick_core::Phase::PickTwoGlasses
+                | shottrick_core::Phase::SmashGlass
+        );
+        let glasses_list = PyList::empty(py);
+        if has_glasses {
+            let pool = shottrick_core::unrevealed_pool(st);
+            let pool_total: u32 = pool.iter().map(|&c| c as u32).sum();
+            for (g, s) in st.glasses.iter().enumerate() {
+                let true_eff =
+                    shottrick_core::effective_abv_for(s.current_bottle, s.blessing_mult, st, cfg);
+                let expected_abv: f32 = if s.current_revealed || pool_total == 0 {
+                    true_eff as f32
+                } else {
+                    let mut sum = 0.0f32;
+                    for &b in &BottleKind::ALL {
+                        let cnt = pool[b.index()];
+                        if cnt > 0 {
+                            let eff =
+                                shottrick_core::effective_abv_for(b, s.blessing_mult, st, cfg);
+                            sum += (cnt as f32) * (eff as f32);
+                        }
+                    }
+                    sum / (pool_total as f32)
+                };
+                let item = PyDict::new(py);
+                item.set_item("index", g)?;
+                item.set_item("revealed", s.current_revealed)?;
+                item.set_item("blessing_mult", s.blessing_mult)?;
+                item.set_item("true_bottle", s.current_bottle.name())?;
+                item.set_item("true_abv", true_eff)?;
+                if s.current_revealed {
+                    item.set_item("public_bottle", s.current_bottle.name())?;
+                    item.set_item("public_abv", true_eff)?;
+                } else {
+                    item.set_item("public_bottle", py.None())?;
+                    item.set_item("public_abv", py.None())?;
+                }
+                item.set_item("expected_abv", expected_abv)?;
+                glasses_list.append(item)?;
+            }
+        }
+        d.set_item("glasses", glasses_list)?;
+
+        if st.last_turn_summary.valid {
+            let ts = &st.last_turn_summary;
+            let ltd = PyDict::new(py);
+            ltd.set_item("turn", ts.turn)?;
+            let p_cnt = (ts.player_glasses_count as usize).min(2);
+            let f_cnt = (ts.femme_glasses_count as usize).min(2);
+            ltd.set_item(
+                "player_glasses",
+                ts.player_glass_indices[..p_cnt]
+                    .iter()
+                    .map(|&x| x as usize)
+                    .collect::<Vec<_>>(),
+            )?;
+            ltd.set_item(
+                "player_bottles",
+                ts.player_bottles[..p_cnt]
+                    .iter()
+                    .map(|b| b.name())
+                    .collect::<Vec<_>>(),
+            )?;
+            ltd.set_item("player_delta", ts.player_delta)?;
+            ltd.set_item(
+                "femme_glasses",
+                ts.femme_glass_indices[..f_cnt]
+                    .iter()
+                    .map(|&x| x as usize)
+                    .collect::<Vec<_>>(),
+            )?;
+            ltd.set_item(
+                "femme_bottles",
+                ts.femme_bottles[..f_cnt]
+                    .iter()
+                    .map(|b| b.name())
+                    .collect::<Vec<_>>(),
+            )?;
+            ltd.set_item("femme_delta", ts.femme_delta)?;
+            ltd.set_item("kiss_transfer", ts.kiss_transfer)?;
+            ltd.set_item("two_hand_halved", ts.two_hand_halved)?;
+            ltd.set_item("smashed_glass", ts.smashed_glass)?;
+            ltd.set_item("bell_succeeded", ts.bell_succeeded)?;
+            ltd.set_item("last_call_saved_femme", ts.last_call_saved_femme)?;
+            ltd.set_item("femme_blessing_penalized", ts.femme_blessing_penalized)?;
+            d.set_item("last_turn", ltd)?;
+        } else {
+            d.set_item("last_turn", py.None())?;
+        }
+
+        Ok(d)
     }
 }
 

@@ -94,6 +94,9 @@ cargo run --release --bin shottrick-vec-bench -- 512 10000 stage3_full_battle
 
 # Watch a human-readable match replay & inspect action frequencies
 .venv/bin/python -m training.replay --policy runs/curriculum_v1/stage3_full_battle/best.pt --preset stage3_full_battle
+
+# Export a standalone interactive HTML replay viewer (with AI Top-5 probs, Critic Value curve, and God-View toggle)
+.venv/bin/python -m training.html_replay --policy runs/asymmetric_dr_v1/best.pt --preset strong_final --find-win --out runs/replay_strong_final.html
 ```
 
 ---

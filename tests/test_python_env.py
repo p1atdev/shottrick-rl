@@ -166,8 +166,17 @@ def test_auto_reset_false_and_reset_slot():
             idx = int(done[0])
             # Terminal slot has all-False mask and stepping it again fails atomically
             assert not buf.action_masks[idx].any()
+            bad_acts = np.array(
+                [
+                    int(np.flatnonzero(buf.action_masks[i])[0])
+                    if buf.action_masks[i].any()
+                    else int(acts[i])
+                    for i in range(n)
+                ],
+                dtype=np.int64,
+            )
             with pytest.raises(ValueError, match="already terminal|terminal"):
-                buf.step(env, acts)
+                buf.step(env, bad_acts)
             for d in done:
                 finished_slots.add(int(d))
             break

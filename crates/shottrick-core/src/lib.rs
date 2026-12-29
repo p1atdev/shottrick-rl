@@ -1197,4 +1197,166 @@ mod tests {
         step(&mut st_dec, &dec_cfg, Action::PickGlass(0)).unwrap();
         assert_eq!(st_dec.last_turn_summary.femme_delta, 3);
     }
+
+    #[test]
+    fn verified_water_blessing_pukey_kiss_decree_and_economy_rules() {
+        let mut cfg = GameConfig::default();
+        assert!(cfg.match_rules.water_blessable);
+        assert!(!cfg.match_rules.decree_affects_pukey_kiss);
+        assert!(!cfg.match_rules.resetting_shot_requires_other_card);
+        assert!(cfg.economy.free_bottle_changes_reset_each_turn);
+        assert_eq!(cfg.economy.bottle_change_cost, 20);
+        assert_eq!(cfg.economy.bottle_change_cost_step, 20);
+        assert_eq!(cfg.economy.femme_trick_change_cost, 200);
+        assert_eq!(cfg.economy.trick_tax_cost, 100);
+        assert_eq!(cfg.economy.discard_coin_reward, 20);
+        assert_eq!(cfg.tricks.bad_buzz_delta, 2);
+
+        cfg.match_rules.auto_skip_trivial_phases = false;
+        cfg.femme.tricks_enabled = false;
+
+        // 1. Water (-3) x Blessing Lv3 (x4) = -12 player heal, and under Decree +12 Femme damage.
+        let mut st = reset(&cfg, 301);
+        st.phase = Phase::TrickPhase;
+        st.player_intox = 35; // Blessing Lv3 (req 34 -> x4)
+        st.player_limit = 50;
+        st.femme_intox = 10;
+        st.femme_limit = 100;
+        st.active_femme_tricks = FemmeTrickSet::EMPTY;
+        st.active_femme_tricks.insert(FemmeTrick::Decree);
+        st.active_hand[TrickKind::Blessing.index()] = 2;
+        st.glasses = [
+            GlassSlot {
+                original_bottle: BottleKind::Water,
+                original_revealed: true,
+                current_bottle: BottleKind::Water,
+                current_revealed: true,
+                publicly_revealed: true,
+                blessing_mult: 1,
+                rule_mult_applies: false,
+            },
+            GlassSlot {
+                original_bottle: BottleKind::Water,
+                original_revealed: true,
+                current_bottle: BottleKind::Water,
+                current_revealed: true,
+                publicly_revealed: true,
+                blessing_mult: 1,
+                rule_mult_applies: false,
+            },
+            GlassSlot {
+                original_bottle: BottleKind::Water,
+                original_revealed: true,
+                current_bottle: BottleKind::Water,
+                current_revealed: true,
+                publicly_revealed: true,
+                blessing_mult: 1,
+                rule_mult_applies: false,
+            },
+        ];
+        // Water is blessable even when revealed!
+        assert!(action_mask(&st, &cfg)[Action::PlayBlessing(0).to_id()]);
+        step(&mut st, &cfg, Action::PlayBlessing(0)).unwrap();
+        step(&mut st, &cfg, Action::PlayBlessing(1)).unwrap();
+        st.glasses[2].blessing_mult = 4;
+        assert_eq!(
+            effective_abv_for_slot(BottleKind::Water, 4, false, &st, &cfg),
+            -12
+        );
+        step(&mut st, &cfg, Action::EndTrickPhase).unwrap();
+        step(&mut st, &cfg, Action::PickGlass(0)).unwrap();
+        assert_eq!(st.last_turn_summary.player_delta, -12);
+        assert_eq!(st.player_intox, 23);
+        // Under Decree, Femme drinking -12 Water takes +12 damage (10 -> 22)!
+        assert_eq!(st.last_turn_summary.femme_delta, 12);
+        assert_eq!(st.femme_intox, 22);
+
+        // 2. Pukey Kiss under Decree still damages Femme (does NOT heal Femme!).
+        let mut st_pk = reset(&cfg, 302);
+        st_pk.phase = Phase::TrickPhase;
+        st_pk.player_intox = 48;
+        st_pk.player_limit = 50;
+        st_pk.femme_intox = 10;
+        st_pk.femme_limit = 100;
+        st_pk.active_femme_tricks = FemmeTrickSet::EMPTY;
+        st_pk.active_femme_tricks.insert(FemmeTrick::Decree);
+        st_pk.active_hand[TrickKind::PukeyKiss.index()] = 1;
+        st_pk.glasses = [
+            GlassSlot {
+                original_bottle: BottleKind::HellSpirytus,
+                original_revealed: true,
+                current_bottle: BottleKind::HellSpirytus,
+                current_revealed: true,
+                publicly_revealed: true,
+                blessing_mult: 2, // +18
+                rule_mult_applies: false,
+            },
+            GlassSlot {
+                original_bottle: BottleKind::Belphemide,
+                original_revealed: true,
+                current_bottle: BottleKind::Belphemide,
+                current_revealed: true,
+                publicly_revealed: true,
+                blessing_mult: 1, // +1, under Decree -> -1 to Femme
+                rule_mult_applies: false,
+            },
+            GlassSlot {
+                original_bottle: BottleKind::Belphemide,
+                original_revealed: true,
+                current_bottle: BottleKind::Belphemide,
+                current_revealed: true,
+                publicly_revealed: true,
+                blessing_mult: 1,
+                rule_mult_applies: false,
+            },
+        ];
+        step(&mut st_pk, &cfg, Action::PlayPukeyKiss).unwrap();
+        step(&mut st_pk, &cfg, Action::EndTrickPhase).unwrap();
+        step(&mut st_pk, &cfg, Action::PickGlass(0)).unwrap();
+        assert_eq!(st_pk.last_turn_summary.kiss_transfer, 18);
+        // Femme took -1 (Belphemide under Decree) + 18 (Pukey Kiss unaffected by Decree) = +17!
+        assert_eq!(st_pk.last_turn_summary.femme_delta, 17);
+        assert_eq!(st_pk.femme_intox, 27);
+
+        // 3. Resetting Shot is legal solo and consumes itself cleanly.
+        let mut st_rs = reset(&cfg, 303);
+        st_rs.phase = Phase::TrickPhase;
+        st_rs.player_intox = 5; // Resetting Lv1 (req 2, 0% check bonus)
+        st_rs.active_hand = [0; NUM_TRICKS];
+        st_rs.active_hand[TrickKind::ResettingShot.index()] = 1;
+        assert!(action_mask(&st_rs, &cfg)[Action::PlayResettingShot.to_id()]);
+        step(&mut st_rs, &cfg, Action::PlayResettingShot).unwrap();
+        assert_eq!(st_rs.total_active_hand(), 0);
+
+        // 4. Per-turn free bottle reroll reset & escalating paid cost (0 -> 20 -> 40, next turn -> 0).
+        let mut st_ec = reset(&cfg, 304);
+        st_ec.coins = 100;
+        assert_eq!(st_ec.phase, Phase::BottleDecision);
+        assert_eq!(st_ec.current_bottle_change_cost(&cfg), 0);
+        step(&mut st_ec, &cfg, Action::ChangeBottles).unwrap(); // free
+        assert_eq!(st_ec.coins, 100);
+        assert_eq!(st_ec.current_bottle_change_cost(&cfg), 20);
+        step(&mut st_ec, &cfg, Action::ChangeBottles).unwrap(); // -20
+        assert_eq!(st_ec.coins, 80);
+        assert_eq!(st_ec.current_bottle_change_cost(&cfg), 40);
+        step(&mut st_ec, &cfg, Action::ChangeBottles).unwrap(); // -40
+        assert_eq!(st_ec.coins, 40);
+        assert_eq!(st_ec.current_bottle_change_cost(&cfg), 60);
+        // Complete turn -> next turn resets free bottle change & paid escalation!
+        step(&mut st_ec, &cfg, Action::AcceptBottles).unwrap();
+        step(&mut st_ec, &cfg, Action::EndTrickPhase).unwrap();
+        step(&mut st_ec, &cfg, Action::PickGlass(0)).unwrap();
+        assert_eq!(st_ec.phase, Phase::BottleDecision);
+        assert_eq!(st_ec.free_bottle_changes_left, 1);
+        assert_eq!(st_ec.current_bottle_change_cost(&cfg), 0);
+
+        // 5. Legacy TOML without `free_bottle_changes_reset_each_turn` parses cleanly.
+        let legacy_toml: String = DEFAULT_CONFIG_TOML
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("free_bottle_changes_reset_each_turn"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let parsed = GameConfig::from_toml_str(&legacy_toml, None).unwrap();
+        assert!(parsed.economy.free_bottle_changes_reset_each_turn);
+    }
 }

@@ -15,7 +15,7 @@
 | 敗北条件 | プレイヤーの酔い度が `player_intox >= player_limit` に到達、または `player_limit <= 0` | [Verified] |
 | 引き分け | 同一ターン内で両者が同時に致死条件を満たす → 単発戦では `Draw` | [Verified] |
 | オーバーキル | ファムを `femme_intox >= femme_limit + overkill_margin` (`+10`) で撃破すると追加コイン報酬 | [Verified] |
-| 酔い度の下限 | `clamp_intox_zero = true` 時、飲酒やクールダウンで `0` 未満にならない（`max(0, intox)`） | [Configurable / Verify] |
+| 酔い度の下限 | `clamp_intox_zero = true` 時、飲酒やクールダウンで `0` 未満にならない（`max(0, intox)`） | [Verified] |
 | グラス度数の上限 | 1杯あたりの度数絶対値上限は `max_glass_abv = 99`（悪魔の祝福倍率 `blessing_mult` も `u8` で `99` 上限クランプ） | [Verified] |
 | コイン所持上限 | `max_coins = 999` 枚 | [Verified] |
 | クールダウン死 | クールダウンにより `player_limit <= 0` になった場合は即敗北（実機ではバッドエンド） | [Verified] |
@@ -59,7 +59,7 @@
 
 ### レベル自動決定ルール [Verified]
 - 酩酊トリックは個体レベルを持たず、**使用時点の `player_intox`** に応じて発動レベル `Lv1..Lv4` が自動決定される（上限は `unlocked_max_levels[t]`）。
-- `ブレインフォグ` 発動中は、すべての必要酔い度に `+brain_fog_req_add` (`+20`) を加算（`ピューキーキス` にも適用するかを `brain_fog_affects_pukey_kiss` で設定化 [Verify]）。
+- `ブレインフォグ` 発動中は、すべての必要酔い度に `+brain_fog_req_add` (`+20`) を加算（`ピューキーキス` にも適用、`brain_fog_affects_pukey_kiss = true` [Verified]）。
 - `ピューキーキス` の必要酔い度は `max(1, player_limit - offset[lv]) + (brain_fog ? 20 : 0)` とする（`player_limit <= 4` でも `intox == 0` での暴発を防止）。
 - `トリック税` 発動中は、1枚使用ごとに `trick_tax_cost * coin_mult` コインを消費（不足時は使用不可）。
 - `制限` 発動中は、そのターンに選出された1種類のトリックのみ使用可能。
@@ -71,20 +71,20 @@
 | 0 | **チェック** | `1 / 13 / 25 / 37` | グラス1つ | いいえ | 指定グラス `g` の `original_revealed = true, current_revealed = true` に設定。Lv2/3/4で `30% / 60% / 90%` の確率で他に未確認 (`!current_revealed`) なグラスがあればランダムに1つ追加確認。 | [Verified] |
 | 1 | **トゥーハンド** | `2 / 14 / 26 / 38` | なし | **はい** | `PickTwoGlasses` へ移行し2杯選んで飲む。Lv2/3/4で `10% / 25% / 50%` の確率で今回飲む正の酔い度上昇を半減（`two_hand_halve_round_up` で切捨て/切上げ設定化）。 | [Verified] |
 | 2 | **クールダウン** | `2 / 14 / 26 / 38` | なし | いいえ | 酔い度減少 / 上限恒常減少：`Lv1: -8/-3`, `Lv2: -8/-2`, `Lv3: -8/-1`, `Lv4: -10/-1`。上限 `<= 0` なら即敗北。 | [Verified] |
-| 3 | **悪魔の祝福** | `10 / 22 / 34 / 46` | グラス1つ | いいえ | 指定グラスの `blessing_mult = min(max_glass_abv, blessing_mult * mult[lv])`（`mult = [2, 3, 4, 5]`）。公開情報ベースでマスク（C1対策）。 | [Verified] |
+| 3 | **悪魔の祝福** | `10 / 22 / 34 / 46` | グラス1つ | いいえ | 指定グラスの `blessing_mult = min(max_glass_abv, blessing_mult * mult[lv])`（`mult = [2, 3, 4, 5]`）。お水(`-3`)にも適用され（`water_blessable = true`、例: `-3 × 4 = -12`）、悪魔のお触れ時はファムの酔い度を増加させる。公開情報ベースでマスク（C1対策）。 | [Verified] |
 | 4 | **錯乱の鐘** | `10 / 22 / 34 / 46` | なし | **はい** | `bell_played_lv = lv` を記録して `PickOneGlass` へ移行。グラス選択後（`bell_resolve_before_pick = false` デフォルト：RNGリーク防止）に成功率 `[0.50, 0.70, 0.85, 1.00]` で判定し、成功ならファムが残り2杯すべてを飲む。 | Lv1,2,4 [Verified] / Lv3,タイミング [Verify] |
 | 5 | **ブレイクスルー** | `2 / 14 / 26 / 38` | なし | **はい** | `breakthrough_played_lv = lv` を記録して `SmashGlass` へ移行。1杯割って自分は飲まない（ファムは残り2杯から1杯飲む）。Lv2: 50%で+1、Lv3: 確定+1、Lv4: 確定+2 枚の `チェック` をターン終了時にドロー。 | [Verified] |
 | 6 | **ドーピング** | `1 / 13 / 25 / 37` | なし | いいえ | 使用時の発動 `lv` を `doping_pending_by_lv[lv - 1] += 1` として記録（同ターンにクールダウンしても使用時Lvを保持）。ターン終了時、各 `lv` について `player_drinks_this_turn * doping_pending_by_lv[lv - 1]` 枚の `悪魔の肝臓(lv)` を獲得。 | [Verified] |
 | 7 | **天国地獄** | `2 / 14 / 26 / 38` | グラス1つ (+目標) | いいえ | 指定グラス `g` を、指定側（お水 `-3` or ヘルスピリタス `+9`）へ確率 `heaven_hell_skill_prob[lv]` でグラスごと入れ替え（失敗時は逆側へ変化）。`current_bottle` を更新し `current_revealed = true`。元の祝福倍率をリセット（`heaven_hell_resets_blessing = true`）し、登場時グラス限定のダブル／トリプル対象から外れる（`rule_mult_only_initial_glasses = true`）。`heaven_hell_reveals_original` (`false` デフォルト) は設定化。 | 効果・リセット・非適用 [Verified] / 初期公開 [Configurable] |
-| 8 | **ピューキーキス** | `max(1, limit - [4,3,2,1])` | なし | いいえ | 同一ターン重複使用不可（`pukey_kiss_active_lv == 0` がマスク条件）。`pukey_kiss_active_lv = lv` を記録。このターン自分が受ける正の酔い度上昇をすべてファムへ転嫁。ターン終了時（ドロー処理との順序は `pukey_kiss_wipe_after_draw` で設定化、デフォルト `true`）に手札のアクティブカードを消去し（パッシブ維持は `pukey_kiss_clears_passives` で設定化）、`pukey_kiss_kept_checks[lv]` 枚の `チェック` を残す。 | 閾値・基本効果 [Verified] / 詳細 [Verify] |
-| 9 | **リセットショット** | `2 / 14 / 26 / 38` | なし | いいえ | 自身を消費し、手札の他のアクティブ・トリックをすべて解放済みプールからランダム再抽選（単独使用可否は `resetting_shot_requires_other_card = true` で設定化）。Lv2/3/4で確率 `[0.0, 0.30, 0.60, 1.00]` で `チェック` を1枚追加。 | 基本効果 [Verified] / 確率 [Verify] |
+| 8 | **ピューキーキス** | `max(1, limit - [4,3,2,1])` | なし | いいえ | 同一ターン重複使用不可（`pukey_kiss_active_lv == 0` がマスク条件）。`pukey_kiss_active_lv = lv` を記録。このターン自分が受ける正の酔い度上昇をすべてファムへ転嫁（悪魔のお触れ下でもファムを回復させず加算、`decree_affects_pukey_kiss = false`）。ターン終了時にアクティブ手札を消去（通常ドローは残らない、`pukey_kiss_wipe_after_draw = true`）し、`pukey_kiss_kept_checks[lv]` (`[0, 1, 2, 3]`) 枚の `チェック` を残す（パッシブ消去は `pukey_kiss_clears_passives` で設定化）。 | 基本効果・枚数・お触れ・ブレインフォグ [Verified] / パッシブ消去 [Verify] |
+| 9 | **リセットショット** | `2 / 14 / 26 / 38` | なし | いいえ | 自身を消費し、手札の他のアクティブ・トリックをすべて解放済みプールからランダム再抽選（単独発動可、`resetting_shot_requires_other_card = false`）。Lv2/3/4で確率 `[0.0, 0.30, 0.60, 1.00]` で `チェック` を1枚追加。 | 基本効果・単独発動 [Verified] / 確率 [Verify] |
 
 ### パッシブカード（カウントバケット表現でゼロオーバーフロー保証）
 
 | ID | 名称 | 内部表現 | 効果 | 持続 | ステータス |
 |---|---|---|---|---|---|
 | 10 | **悪魔の肝臓** | `livers_by_turn_lv: [[u8; 4]; 2]` (`turns_left ∈ {1, 2}`, `lv ∈ 1..=4`) | 正の度数の酒を飲む際、1杯ごとに合計軽減値（`-1/-2/-3/-4` の総和）を差し引く。お水(`-3`)等の負度数には適用しない。 | 獲得ターン含め2ターン | [Verified] |
-| 11 | **悪酔い** | `bad_buzz_by_turn: [u8; 3]` (`0`=永続, `1..=2`=残ターン) | 自分が酒を飲む際、1杯ごとに合計増加値（`+bad_buzz_delta` の総和）を加算（お水にも加算するかは `bad_buzz_affects_water` で設定化）。 | デフォルト2ターン（設定で永続可） | [Configurable / Verify] |
+| 11 | **悪酔い** | `bad_buzz_by_turn: [u8; 3]` (`0`=永続, `1..=2`=残ターン) | 自分が酒を飲む際、1杯ごとに合計増加値（`+2` / 枚）を加算（お水にも加算、`bad_buzz_affects_water = true`、基本破棄不可）。 | 2ターン（設定で永続可） | [Verified] |
 
 ---
 
@@ -149,9 +149,9 @@ drink_abv = if cap_abv_after_rule_mult {
 ### ファムの祝福（`Femme's Blessing`）判定（H3 統一仕様）
 - 比較値: `player_cmp = sum(effective_abv(g) for g in S_p)`、`femme_cmp = sum(effective_abv(g) for g in S_f)`。
 - 判定条件:
-  - `S_p` が空（`ブレイクスルー` 使用時）は、`femme_blessing_breakthrough_exempt`（デフォルト `false` = 「より弱い酒を飲めていない」ため `-10` 適用 [Verify]）に従う。
-  - 通常・トゥーハンド時は `player_cmp < femme_cmp` を満たさない場合に `player_limit = max(0, player_limit - femme_blessing_limit_penalty)`。
-- 適用順序: ファムの致死判定と **同時**（ファムが致死かつプレイヤーも `-10` で致死なら `Draw`；設定 `femme_lethal_before_blessing_penalty` で「ファム撃破優先」に切替可能 [Verify]）。
+  - `S_p` が空（`ブレイクスルー` 使用時）は、`femme_blessing_breakthrough_exempt`（デフォルト `false` = 「より弱い酒を飲めていない」ため `-10` 適用 [Verified]）に従う。
+  - 通常・トゥーハンド時は `player_cmp < femme_cmp` を満たさない場合に `player_limit = max(0, player_limit - femme_blessing_limit_penalty)`（同度数でも `-10` 適用 [Verified]）。
+- 適用順序: ファムの致死判定と **同時**（ファムが致死かつプレイヤーも `-10` で致死なら `Draw`；設定 `femme_lethal_before_blessing_penalty = false` [Verified]）。
 
 ### 勝敗 & 終杯宣告
 - `femme_overkill = femme_intox >= femme_limit + overkill_margin`

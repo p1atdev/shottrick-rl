@@ -400,8 +400,8 @@ class ComboHeuristicPolicy:
             if check_act is not None and not (trick_tax and need_breakthrough and m[ACT_BREAKTHROUGH]):
                 candidate = check_act
 
-            # 2. PukeyKiss when legal & positive drink exists (avoid under Decree unless desperate)
-            elif m[ACT_PUKEY_KISS] and not decree and max(abv) >= 5.0 - 1e-4:
+            # 2. PukeyKiss when legal & positive drink exists (still damages Femme even under Decree!)
+            elif m[ACT_PUKEY_KISS] and max(abv) >= 5.0 - 1e-4:
                 candidate = ACT_PUKEY_KISS
 
             # 3. CoolOff if player is in lethal danger and cannot PukeyKiss
@@ -442,8 +442,8 @@ class ComboHeuristicPolicy:
                     candidate = ACT_HH_WATER_BASE + strong_other
 
                 # 7. Demon's Blessing: buff highest-ABV glass for Femme (or PukeyKiss transfer),
-                #    skipping revealed glasses already saturated at the +99 ABV hard cap.
-                elif kiss_active and not decree and (
+                #    or bless Water(-3) under Decree / when healing helps, skipping ±99-capped glasses.
+                elif kiss_active and (
                     kiss_cands := [
                         g
                         for g in range(3)
@@ -469,6 +469,19 @@ class ComboHeuristicPolicy:
                 ):
                     bomb = max(bomb_cands, key=lambda g: abv[g])
                     candidate = ACT_BLESSING_BASE + bomb
+                elif decree and (
+                    water_cands := [
+                        g
+                        for g in others
+                        if rev[g] > 0.0
+                        and abv[g] < 0.0
+                        and abv[g] > -99.0 + 1e-4
+                        and m[ACT_BLESSING_BASE + g]
+                    ]
+                ):
+                    # Under Decree, blessed Water deals large positive damage to Femme!
+                    w_target = min(water_cands, key=lambda g: abv[g])
+                    candidate = ACT_BLESSING_BASE + w_target
 
                 # 8. Bell of Confusion
                 elif m[ACT_BELL] and (safe[safe_g] >= 0.75 or kiss_active) and (
@@ -479,7 +492,7 @@ class ComboHeuristicPolicy:
 
                 # 9. TwoHand
                 elif m[ACT_TWO_HAND] and (
-                    (kiss_active and not decree)
+                    kiss_active
                     or any(
                         (not has_bayes or pool_rem <= 1 or (rev[a] > 0.0 and rev[b] > 0.0))
                         and abv[a] + abv[b] < p_margin - 1.0 - 1e-4
@@ -515,12 +528,9 @@ class ComboHeuristicPolicy:
                 femme_leth_avg = 0.5 * sum(f_leth[j] for j in others)
                 femme_ok_avg = 0.5 * sum(f_ok[j] for j in others)
 
-                if kiss_active and not decree:
+                if kiss_active:
                     kiss_dmg = max(0.0, abv[g])
                     score = kiss_dmg * 3.0 + femme_avg_dmg + femme_leth_avg * 30.0
-                elif kiss_active and decree:
-                    # Avoid healing Femme via positive kiss_transfer under Decree!
-                    score = safe[g] * 120.0 - max(0.0, abv[g]) * 2.0 + femme_avg_dmg
                 else:
                     score = (
                         safe[g] * 120.0
@@ -546,12 +556,9 @@ class ComboHeuristicPolicy:
                 if not m[ACT_PICK_TWO_BASE + p_idx]:
                     continue
                 femme_dmg = -abv[rem] if decree else abv[rem]
-                if kiss_active and not decree:
+                if kiss_active:
                     kiss_dmg = max(0.0, abv[a]) + max(0.0, abv[b])
                     score = kiss_dmg * 2.0 + femme_dmg + f_leth[rem] * 40.0
-                elif kiss_active and decree:
-                    kiss_heal = max(0.0, abv[a]) + max(0.0, abv[b])
-                    score = femme_dmg * 1.5 - kiss_heal * 2.0
                 else:
                     pair_sum = abv[a] + abv[b]
                     survives = 1.0 if pair_sum < p_margin - 1e-4 else 0.0

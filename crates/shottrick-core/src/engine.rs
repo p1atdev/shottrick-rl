@@ -1134,6 +1134,9 @@ fn begin_turn(state: &mut GameState, cfg: &GameConfig) {
     // C1: Clear previous turn's bottles & glasses so no stale `original_revealed` leaks across turns.
     state.offered_bottles = [BottleKind::Hellquila; NUM_GLASSES];
     state.glasses = [GlassSlot::default(); NUM_GLASSES];
+    if cfg.economy.free_bottle_changes_reset_each_turn {
+        state.free_bottle_changes_left = cfg.economy.free_bottle_changes_per_match;
+    }
     state.bottle_paid_changes_this_turn = 0;
     state.rerolls_this_phase = 0;
     state.tricks_used_this_turn = 0;

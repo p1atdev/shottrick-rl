@@ -502,8 +502,29 @@ mod tests {
         assert_eq!(o1[105 + 8 + 7], 0.0);
 
         // G2: unrevealed heavily-blessed (x15) under Triple.
-        // U_pool = {Hellquila (+5*15*3->99), Water (-3*3->-9)} -> E[ABV] = (99 - 9)/2 = 45 -> 0.45.
-        assert!((o1[105 + 16 + 1] - 0.45).abs() < 1e-5);
+        // With `water_blessable = true`:
+        // U_pool = {Hellquila (+5*15*3 -> +99), Water (-3*15*3 -> -99)} -> E[ABV] = (99 - 99)/2 = 0.0.
+        assert!((o1[105 + 16 + 1] - 0.0).abs() < 1e-5);
+
+        // Also check Water(-3) x Blessing(4) = -12 (-0.12) and under Decree +12 to Femme.
+        let mut st_w = st;
+        st_w.active_femme_tricks = FemmeTrickSet::EMPTY;
+        st_w.active_femme_tricks.insert(FemmeTrick::Decree);
+        st_w.femme_intox = 90;
+        st_w.femme_limit = 100;
+        st_w.glasses[0] = GlassSlot {
+            original_bottle: BottleKind::Water,
+            original_revealed: true,
+            current_bottle: BottleKind::Water,
+            current_revealed: true,
+            publicly_revealed: true,
+            blessing_mult: 4,
+            rule_mult_applies: false,
+        };
+        let mut ow = [0.0f32; OBS_DIM];
+        encode_observation(&st_w, &cfg, &mut ow);
+        assert!((ow[105 + 1] - (-0.12)).abs() < 1e-6);
+        assert_eq!(ow[105 + 6], 1.0); // 90 + 12 = 102 >= 100 (lethal under Decree!)
 
         // Zero-leakage check: swapping hidden identity of G2 between Water and Hellquila
         // while keeping U_pool and public state identical must produce bit-identical obs!

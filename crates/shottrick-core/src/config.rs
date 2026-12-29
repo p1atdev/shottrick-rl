@@ -84,6 +84,8 @@ pub struct FemmeConfig {
 #[serde(deny_unknown_fields)]
 pub struct EconomyConfig {
     pub free_bottle_changes_per_match: u8,
+    #[serde(default = "default_true")]
+    pub free_bottle_changes_reset_each_turn: bool,
     pub bottle_change_cost: i32,
     pub bottle_change_cost_step: i32,
     pub femme_trick_change_cost: i32,
@@ -305,6 +307,7 @@ struct FemmeOverride {
 #[serde(deny_unknown_fields)]
 struct EconomyOverride {
     free_bottle_changes_per_match: Option<u8>,
+    free_bottle_changes_reset_each_turn: Option<bool>,
     bottle_change_cost: Option<i32>,
     bottle_change_cost_step: Option<i32>,
     femme_trick_change_cost: Option<i32>,
@@ -556,6 +559,9 @@ impl GameConfig {
         if let Some(e) = &ov.economy {
             if let Some(v) = e.free_bottle_changes_per_match {
                 self.economy.free_bottle_changes_per_match = v;
+            }
+            if let Some(v) = e.free_bottle_changes_reset_each_turn {
+                self.economy.free_bottle_changes_reset_each_turn = v;
             }
             if let Some(v) = e.bottle_change_cost {
                 self.economy.bottle_change_cost = v;

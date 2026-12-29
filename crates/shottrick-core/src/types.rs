@@ -293,6 +293,10 @@ pub struct GlassSlot {
     pub publicly_revealed: bool,
     /// Clamped at `max_glass_abv` (99) to prevent overflow while preserving exact ABV semantics.
     pub blessing_mult: u8,
+    /// Whether turn-start rule multipliers (Double / Triple) apply to this glass.
+    /// True for initially poured glasses; cleared when replaced by Heaven & Hell
+    /// if `cfg.match_rules.rule_mult_only_initial_glasses` is true.
+    pub rule_mult_applies: bool,
 }
 
 impl Default for GlassSlot {
@@ -304,6 +308,7 @@ impl Default for GlassSlot {
             current_revealed: false,
             publicly_revealed: false,
             blessing_mult: 1,
+            rule_mult_applies: true,
         }
     }
 }

@@ -75,7 +75,7 @@
 | 4 | **錯乱の鐘** | `10 / 22 / 34 / 46` | なし | **はい** | `bell_played_lv = lv` を記録して `PickOneGlass` へ移行。グラス選択後（`bell_resolve_before_pick = false` デフォルト：RNGリーク防止）に成功率 `[0.50, 0.70, 0.85, 1.00]` で判定し、成功ならファムが残り2杯すべてを飲む。 | Lv1,2,4 [Verified] / Lv3,タイミング [Verify] |
 | 5 | **ブレイクスルー** | `2 / 14 / 26 / 38` | なし | **はい** | `breakthrough_played_lv = lv` を記録して `SmashGlass` へ移行。1杯割って自分は飲まない（ファムは残り2杯から1杯飲む）。Lv2: 50%で+1、Lv3: 確定+1、Lv4: 確定+2 枚の `チェック` をターン終了時にドロー。 | [Verified] |
 | 6 | **ドーピング** | `1 / 13 / 25 / 37` | なし | いいえ | 使用時の発動 `lv` を `doping_pending_by_lv[lv - 1] += 1` として記録（同ターンにクールダウンしても使用時Lvを保持）。ターン終了時、各 `lv` について `player_drinks_this_turn * doping_pending_by_lv[lv - 1]` 枚の `悪魔の肝臓(lv)` を獲得。 | [Verified] |
-| 7 | **天国地獄** | `2 / 14 / 26 / 38` | グラス1つ (+目標) | いいえ | 指定グラス `g` を、指定側（お水 `-3` or ヘルスピリタス `+9`）へ確率 `heaven_hell_skill_prob[lv]` で変化（失敗時は逆側へ変化）。`current_bottle` を更新し `current_revealed = true`。`heaven_hell_reveals_original` (`false` デフォルト) / `heaven_hell_resets_blessing` (`false` デフォルト) を設定化。 | 効果 [Verified] / 詳細 [Configurable / Verify] |
+| 7 | **天国地獄** | `2 / 14 / 26 / 38` | グラス1つ (+目標) | いいえ | 指定グラス `g` を、指定側（お水 `-3` or ヘルスピリタス `+9`）へ確率 `heaven_hell_skill_prob[lv]` でグラスごと入れ替え（失敗時は逆側へ変化）。`current_bottle` を更新し `current_revealed = true`。元の祝福倍率をリセット（`heaven_hell_resets_blessing = true`）し、登場時グラス限定のダブル／トリプル対象から外れる（`rule_mult_only_initial_glasses = true`）。`heaven_hell_reveals_original` (`false` デフォルト) は設定化。 | 効果・リセット・非適用 [Verified] / 初期公開 [Configurable] |
 | 8 | **ピューキーキス** | `max(1, limit - [4,3,2,1])` | なし | いいえ | 同一ターン重複使用不可（`pukey_kiss_active_lv == 0` がマスク条件）。`pukey_kiss_active_lv = lv` を記録。このターン自分が受ける正の酔い度上昇をすべてファムへ転嫁。ターン終了時（ドロー処理との順序は `pukey_kiss_wipe_after_draw` で設定化、デフォルト `true`）に手札のアクティブカードを消去し（パッシブ維持は `pukey_kiss_clears_passives` で設定化）、`pukey_kiss_kept_checks[lv]` 枚の `チェック` を残す。 | 閾値・基本効果 [Verified] / 詳細 [Verify] |
 | 9 | **リセットショット** | `2 / 14 / 26 / 38` | なし | いいえ | 自身を消費し、手札の他のアクティブ・トリックをすべて解放済みプールからランダム再抽選（単独使用可否は `resetting_shot_requires_other_card = true` で設定化）。Lv2/3/4で確率 `[0.0, 0.30, 0.60, 1.00]` で `チェック` を1枚追加。 | 基本効果 [Verified] / 確率 [Verify] |
 
@@ -114,13 +114,16 @@
 ```text
 base = if g.current_bottle == Astaquila { state.astaquila_abv } else { base_abv(g.current_bottle) }
 blessed = clamp(base * (g.blessing_mult as i32), -max_glass_abv, max_glass_abv)
-rule_mult = if active(Triple) { 3 } else if active(Double) { 2 } else { 1 }
+rule_mult = if g.rule_mult_applies {
+    if active(Triple) { 3 } else if active(Double) { 2 } else { 1 }
+} else { 1 }
 drink_abv = if cap_abv_after_rule_mult {
     clamp(blessed * rule_mult, -max_glass_abv, max_glass_abv)
 } else {
     blessed * rule_mult
 }
 ```
+> **[Verified]**: デフォルト設定では `cap_abv_after_rule_mult = true`, `rule_mult_only_initial_glasses = true`, `heaven_hell_resets_blessing = true`。ダブル／トリプルは登場時のグラスのみに適用され、天国地獄で上書きしたグラスはグラスごと入れ替わって祝福倍率リセット＋ダブル／トリプル非適用となり、いずれの場合も 1 杯の度数は必ず `±99` で上限キャップされる。
 
 ### プレイヤーの飲酒解決（杯ごと計算 vs 合計計算の明確化）
 選択したグラス集合 `S_p`（通常1杯、トゥーハンド2杯、ブレイクスルー0杯）について：

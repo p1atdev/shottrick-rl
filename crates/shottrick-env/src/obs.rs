@@ -2,7 +2,7 @@
 
 use shottrick_core::{
     BottleKind, FemmeTrick, GameConfig, GameState, NUM_BOTTLES, NUM_GLASSES, Phase, TrickKind,
-    base_abv_for, effective_abv_for, effective_trick_level, unrevealed_pool,
+    base_abv_for, effective_abv_for_slot, effective_trick_level, unrevealed_pool,
 };
 
 pub const OBS_DIM: usize = 134;
@@ -175,7 +175,13 @@ pub fn encode_observation(state: &GameState, cfg: &GameConfig, out: &mut [f32; O
 
             if slot.current_revealed {
                 let b = slot.current_bottle;
-                let eff = effective_abv_for(b, slot.blessing_mult, state, cfg);
+                let eff = effective_abv_for_slot(
+                    b,
+                    slot.blessing_mult,
+                    slot.rule_mult_applies,
+                    state,
+                    cfg,
+                );
                 out[base + 1] = (eff as f32) / 100.0;
                 // Deterministic known facts for revealed glasses are always exact (M3).
                 let (w, hi, safe, leth, ok) = evaluate_single_bottle_outcome(
@@ -209,7 +215,13 @@ pub fn encode_observation(state: &GameState, cfg: &GameConfig, out: &mut [f32; O
                     }
                     let prob = (cnt as f32) * inv;
                     let b = BottleKind::ALL[b_idx];
-                    let eff = effective_abv_for(b, slot.blessing_mult, state, cfg);
+                    let eff = effective_abv_for_slot(
+                        b,
+                        slot.blessing_mult,
+                        slot.rule_mult_applies,
+                        state,
+                        cfg,
+                    );
                     exp_eff_abv += prob * (eff as f32);
                     let (w, hi, safe, leth, ok) = evaluate_single_bottle_outcome(
                         b,

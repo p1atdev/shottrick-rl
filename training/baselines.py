@@ -89,7 +89,7 @@ def _effective_player_bottle_dmg(
     liver_cur: int,
     bad_buzz_cur: int,
 ) -> float:
-    eff = base_abv * abv_mult
+    eff = max(-99.0, min(99.0, max(-99.0, min(99.0, base_abv)) * abv_mult))
     if eff > 0.0:
         eff = max(0.0, eff - liver_cur)
     return eff + bad_buzz_cur
@@ -136,7 +136,7 @@ def _extract_glass_estimates(
                 if rev[g] > 0.0:
                     continue
                 b_mult = max(1.0, float(np.exp(float(o[OBS_GLASS_BASE + g * 8 + 2]) * np.log(99.0))))
-                est_abv = max(-99.0, min(99.0, avg_base * b_mult)) * abv_mult
+                est_abv = max(-99.0, min(99.0, max(-99.0, min(99.0, avg_base * b_mult)) * abv_mult))
                 abv[g] = est_abv
                 min_dmg = _effective_player_bottle_dmg(
                     max(-99.0, min(99.0, min_base * b_mult)), abv_mult, liver_cur, bad_buzz_cur
@@ -441,17 +441,31 @@ class ComboHeuristicPolicy:
                     # Under Decree, Water(-3) deals +3 damage to Femme!
                     candidate = ACT_HH_WATER_BASE + strong_other
 
-                # 7. Demon's Blessing: buff highest-ABV glass for Femme (or PukeyKiss transfer)
+                # 7. Demon's Blessing: buff highest-ABV glass for Femme (or PukeyKiss transfer),
+                #    skipping revealed glasses already saturated at the +99 ABV hard cap.
                 elif kiss_active and not decree and (
-                    (target := max(range(3), key=lambda g: abv[g])) is not None
-                    and abv[target] > 0.0
-                    and m[ACT_BLESSING_BASE + target]
+                    kiss_cands := [
+                        g
+                        for g in range(3)
+                        if abv[g] > 0.0
+                        and not (rev[g] > 0.0 and abv[g] >= 99.0 - 1e-4)
+                        and m[ACT_BLESSING_BASE + g]
+                    ]
                 ):
+                    target = max(kiss_cands, key=lambda g: abv[g])
                     candidate = ACT_BLESSING_BASE + target
                 elif (
                     not decree
                     and (safe[safe_g] >= 0.75 or (need_breakthrough and m[ACT_BREAKTHROUGH]))
-                    and (bomb_cands := [g for g in others if abv[g] > 0.0 and m[ACT_BLESSING_BASE + g]])
+                    and (
+                        bomb_cands := [
+                            g
+                            for g in others
+                            if abv[g] > 0.0
+                            and not (rev[g] > 0.0 and abv[g] >= 99.0 - 1e-4)
+                            and m[ACT_BLESSING_BASE + g]
+                        ]
+                    )
                 ):
                     bomb = max(bomb_cands, key=lambda g: abv[g])
                     candidate = ACT_BLESSING_BASE + bomb

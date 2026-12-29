@@ -429,4 +429,90 @@ mod tests {
         env.reset_all_into(Some(42), &mut obs3, &mut mask3).unwrap();
         assert_eq!(obs1, obs3);
     }
+
+    #[test]
+    fn block9_respects_99_cap_initial_only_rule_mult_and_zero_leakage() {
+        use shottrick_core::{
+            Action, BottleKind, FemmeTrick, FemmeTrickSet, GlassSlot, Phase, TrickKind, reset, step,
+        };
+
+        let mut cfg = GameConfig::default();
+        cfg.match_rules.auto_skip_trivial_phases = false;
+        cfg.tricks.heaven_hell_skill_prob = [1.0; 4];
+
+        let mut st = reset(&cfg, 99);
+        st.phase = Phase::TrickPhase;
+        st.player_intox = 47;
+        st.player_limit = 50;
+        st.femme_intox = 80;
+        st.femme_limit = 100; // lethal >= 20, overkill >= 30
+        st.active_femme_tricks = FemmeTrickSet::EMPTY;
+        st.active_femme_tricks.insert(FemmeTrick::Triple);
+        st.offered_bottles = [
+            BottleKind::SataVodka,
+            BottleKind::Hellquila,
+            BottleKind::Water,
+        ];
+        st.active_hand[TrickKind::HeavenHell.index()] = 1;
+        st.glasses = [
+            GlassSlot {
+                original_bottle: BottleKind::SataVodka,
+                original_revealed: true,
+                current_bottle: BottleKind::SataVodka,
+                current_revealed: true,
+                publicly_revealed: false,
+                blessing_mult: 27,
+                rule_mult_applies: true,
+            },
+            GlassSlot {
+                original_bottle: BottleKind::Hellquila,
+                original_revealed: false,
+                current_bottle: BottleKind::Hellquila,
+                current_revealed: false,
+                publicly_revealed: false,
+                blessing_mult: 15,
+                rule_mult_applies: true,
+            },
+            GlassSlot {
+                original_bottle: BottleKind::Water,
+                original_revealed: false,
+                current_bottle: BottleKind::Water,
+                current_revealed: false,
+                publicly_revealed: false,
+                blessing_mult: 15,
+                rule_mult_applies: true,
+            },
+        ];
+
+        // Replace G1 with HellSpirytus -> +9 (not +27), so NOT lethal (9 < 20).
+        step(&mut st, &cfg, Action::PlayHeavenHellSpirytus(1)).unwrap();
+        let mut o1 = [0.0f32; OBS_DIM];
+        encode_observation(&st, &cfg, &mut o1);
+
+        // G0: revealed SataVodka x27 under Triple hard-caps at +0.99 (not +2.97).
+        assert!((o1[105 + 1] - 0.99).abs() < 1e-6);
+        assert_eq!(o1[105 + 6], 1.0); // lethal
+        assert_eq!(o1[105 + 7], 1.0); // overkill
+
+        // G1: publicly replaced HellSpirytus (+9, rule_mult_applies=false, blessing=1)
+        assert_eq!(o1[105 + 8], 1.0);
+        assert!((o1[105 + 8 + 1] - 0.09).abs() < 1e-6);
+        assert_eq!(o1[105 + 8 + 2], 0.0); // blessing reset to 1
+        assert_eq!(o1[105 + 8 + 6], 0.0); // +9 < 20 (not lethal!)
+        assert_eq!(o1[105 + 8 + 7], 0.0);
+
+        // G2: unrevealed heavily-blessed (x15) under Triple.
+        // U_pool = {Hellquila (+5*15*3->99), Water (-3*3->-9)} -> E[ABV] = (99 - 9)/2 = 45 -> 0.45.
+        assert!((o1[105 + 16 + 1] - 0.45).abs() < 1e-5);
+
+        // Zero-leakage check: swapping hidden identity of G2 between Water and Hellquila
+        // while keeping U_pool and public state identical must produce bit-identical obs!
+        let mut st_swap = st;
+        st_swap.glasses[1].original_bottle = BottleKind::Water;
+        st_swap.glasses[2].original_bottle = BottleKind::Hellquila;
+        st_swap.glasses[2].current_bottle = BottleKind::Hellquila;
+        let mut o2 = [0.0f32; OBS_DIM];
+        encode_observation(&st_swap, &cfg, &mut o2);
+        assert_eq!(o1, o2, "unrevealed heavily-blessed glass must leak zero hidden identity");
+    }
 }

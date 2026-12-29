@@ -7,6 +7,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::types::{BottleKind, NUM_BASE_BOTTLES, NUM_TRICKS, TrickKind};
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FemmeAiMode {
@@ -47,6 +51,8 @@ pub struct MatchRulesConfig {
     pub clamp_intox_zero: bool,
     pub clamp_liver_drink_zero: bool,
     pub cap_abv_after_rule_mult: bool,
+    #[serde(default = "default_true")]
+    pub rule_mult_only_initial_glasses: bool,
     pub can_discard_bad_buzz: bool,
     pub water_blessable: bool,
     pub two_hand_halve_round_up: bool,
@@ -267,6 +273,7 @@ struct MatchRulesOverride {
     clamp_intox_zero: Option<bool>,
     clamp_liver_drink_zero: Option<bool>,
     cap_abv_after_rule_mult: Option<bool>,
+    rule_mult_only_initial_glasses: Option<bool>,
     can_discard_bad_buzz: Option<bool>,
     water_blessable: Option<bool>,
     two_hand_halve_round_up: Option<bool>,
@@ -508,6 +515,7 @@ impl GameConfig {
             set_opt!(clamp_intox_zero);
             set_opt!(clamp_liver_drink_zero);
             set_opt!(cap_abv_after_rule_mult);
+            set_opt!(rule_mult_only_initial_glasses);
             set_opt!(can_discard_bad_buzz);
             set_opt!(water_blessable);
             set_opt!(two_hand_halve_round_up);

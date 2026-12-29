@@ -519,9 +519,10 @@ impl ShotTrickVecEnv {
                 .enumerate()
                 .map(|(g, s)| {
                     if s.current_revealed {
-                        let eff = shottrick_core::effective_abv_for(
+                        let eff = shottrick_core::effective_abv_for_slot(
                             s.current_bottle,
                             s.blessing_mult,
+                            s.rule_mult_applies,
                             st,
                             cfg,
                         );
@@ -653,8 +654,13 @@ impl ShotTrickVecEnv {
             let pool = shottrick_core::unrevealed_pool(st);
             let pool_total: u32 = pool.iter().map(|&c| c as u32).sum();
             for (g, s) in st.glasses.iter().enumerate() {
-                let true_eff =
-                    shottrick_core::effective_abv_for(s.current_bottle, s.blessing_mult, st, cfg);
+                let true_eff = shottrick_core::effective_abv_for_slot(
+                    s.current_bottle,
+                    s.blessing_mult,
+                    s.rule_mult_applies,
+                    st,
+                    cfg,
+                );
                 let expected_abv: f32 = if s.current_revealed || pool_total == 0 {
                     true_eff as f32
                 } else {
@@ -662,8 +668,13 @@ impl ShotTrickVecEnv {
                     for &b in &BottleKind::ALL {
                         let cnt = pool[b.index()];
                         if cnt > 0 {
-                            let eff =
-                                shottrick_core::effective_abv_for(b, s.blessing_mult, st, cfg);
+                            let eff = shottrick_core::effective_abv_for_slot(
+                                b,
+                                s.blessing_mult,
+                                s.rule_mult_applies,
+                                st,
+                                cfg,
+                            );
                             sum += (cnt as f32) * (eff as f32);
                         }
                     }
@@ -673,6 +684,7 @@ impl ShotTrickVecEnv {
                 item.set_item("index", g)?;
                 item.set_item("revealed", s.current_revealed)?;
                 item.set_item("blessing_mult", s.blessing_mult)?;
+                item.set_item("rule_mult_applies", s.rule_mult_applies)?;
                 item.set_item("true_bottle", s.current_bottle.name())?;
                 item.set_item("true_abv", true_eff)?;
                 if s.current_revealed {

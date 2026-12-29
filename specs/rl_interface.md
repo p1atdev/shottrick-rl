@@ -28,7 +28,7 @@ shottrick-rl/
 - **`Copy` なゲーム状態 (`GameState: Copy + Clone`)**:
   - 乱数生成器は `SmallRng` ではなく、**32バイトのインライン `Xoshiro256++` (`#[derive(Copy, Clone)] pub struct RngState([u64; 4])`, SplitMix64 でシード初期化)** を採用（L1対策：全プラットフォーム・全Rustバージョンでビット完全一致、かつ `GameState` が `Copy` 可能）。
   - 手札・パッシブは固定長カウントバケット（`active_hand: [u8; 10]`, `livers_by_turn_lv: [[u8; 4]; 2]`, `bad_buzz_by_turn: [u8; 3]`）で表現（C6対策：最大枚数超過による配列パニックを原理的に排除、ターン終了更新も O(1)）。
-  - グラスは `[GlassSlot; 3]` 固定配列で、`original_bottle`, `original_revealed`, `current_bottle`, `current_revealed`, `blessing_mult: u8`（上限99クランプ）を保持（C2, L2対策）。
+  - グラスは `[GlassSlot; 3]` 固定配列で、`original_bottle`, `original_revealed`, `current_bottle`, `current_revealed`, `publicly_revealed`, `blessing_mult: u8`（上限99クランプ）, `rule_mult_applies: bool`（登場時グラスのみ `true`、天国地獄入替時は `false`）を保持（C2, L2対策）。
 - **PyO3 `VecEnv` 設計（H7対策）**:
   - `step_batch` は Python から C-contiguous な事前確保バッファを受け取るか、Rust 側バッファを一括返却し、計算中は `py.detach(|| ...)` で GIL を完全解放して Rayon 並列処理（`num_envs` が小さい時はスレッド起動オーバーヘッドを避けシングルスレッド実行、閾値設定可能）。
   - **Truncation ブートストラップ正確性**: `auto_reset = true` 時に `terminated || truncated` となったスロット `i` については、リセット前の最終観測を事前確保された `(num_envs, OBS_DIM)` の `final_obs` バッファへ書き込み、`has_final_obs[i] = true` を立ててから新エピソードへリセットする（または Gymnasium `NEXT_STEP` モードも選択可）。
@@ -94,7 +94,7 @@ pub enum Phase {
 
 ### ベイズ事後分布 `U_pool` の厳密定義（C2対策）
 - シャッフル前の3本の初期マルチセットを `B_init` とする。
-- 各グラス `g ∈ 0..3` は `(original_bottle, original_revealed, current_bottle, current_revealed, blessing_mult)` を持つ。
+- 各グラス `g ∈ 0..3` は `(original_bottle, original_revealed, current_bottle, current_revealed, publicly_revealed, blessing_mult, rule_mult_applies)` を持つ。
 - 未確認オリジナル候補集合を `U_pool = B_init \ { original_bottle[g] | original_revealed[g] }` と定義する。
 - `!current_revealed[g]` である任意のグラス `g` の中身の正確な周辺分布は **`U_pool` 上の一様分布** である（`Heaven & Hell` が未確認グラスを上書きしても、確認済みグラスを上書きしても常に100%正確）。
 

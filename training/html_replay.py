@@ -1016,6 +1016,8 @@ body {
         card.appendChild(el("span", "glass-idx", `G${g.index}`));
         if (g.blessing_mult > 1) {
           card.appendChild(el("span", "bless-badge", `×${g.blessing_mult}`));
+        } else if (st.abv_mult > 1 && g.rule_mult_applies === false) {
+          card.appendChild(el("span", "bless-badge", "入替 ×1"));
         }
         const revealLiquid = g.revealed || showGod;
         card.appendChild(makeGlassSvg(BOTTLE_COLORS[g.true_bottle], !revealLiquid, g.blessing_mult > 1));

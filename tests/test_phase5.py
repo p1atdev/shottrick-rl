@@ -169,6 +169,11 @@ def test_replay_and_strategy_analyzer_including_ppo_and_stateful_hooks(tmp_path:
     assert rec["frames"][-1].get("is_terminal") is True
     assert isinstance(rec["frames"][0]["value"], float)
     assert len(rec["frames"][0]["top_actions"]) >= 1
+    glass_frames = [f for f in rec["frames"] if f["state"].get("glasses")]
+    assert glass_frames, "expected at least one frame with poured glasses"
+    for g in glass_frames[0]["state"]["glasses"]:
+        assert isinstance(g["rule_mult_applies"], bool)
+        assert -99 <= g["true_abv"] <= 99
     html_out, _ = export_html_replay(
         loaded, tmp_path / "replay_test.html", preset="stage1_basic", seed=11
     )

@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use shottrick_core::{
     Action, FemmeTrick, GameConfig, GameState, NUM_ACTIONS, NUM_GLASSES, Outcome, PRESET_NAMES,
-    Phase, RngState, TrickKind, action_mask, effective_abv_for, effective_trick_level, reset,
+    Phase, RngState, TrickKind, action_mask, effective_abv_for_slot, effective_trick_level, reset,
     step_id,
 };
 
@@ -293,7 +293,13 @@ fn render_state(state: &GameState, cfg: &GameConfig) {
         for g in 0..NUM_GLASSES {
             let slot = state.glasses[g];
             if slot.current_revealed {
-                let abv = effective_abv_for(slot.current_bottle, slot.blessing_mult, state, cfg);
+                let abv = effective_abv_for_slot(
+                    slot.current_bottle,
+                    slot.blessing_mult,
+                    slot.rule_mult_applies,
+                    state,
+                    cfg,
+                );
                 print!(
                     "[G{}: {} (x{}, eff {:+})] ",
                     g,

@@ -8,8 +8,8 @@ pub mod types;
 
 pub use config::{DEFAULT_CONFIG_TOML, FemmeAiMode, GameConfig, PRESET_NAMES};
 pub use engine::{
-    action_mask, base_abv_for, can_activate_trick, effective_abv_for, effective_trick_level,
-    reset, step, step_id, unrevealed_pool,
+    action_mask, base_abv_for, can_activate_trick, effective_abv_for, effective_abv_for_slot,
+    effective_trick_level, reset, step, step_id, unrevealed_pool,
 };
 pub use rng::RngState;
 pub use state::{GameState, TurnSummary};
@@ -138,6 +138,7 @@ mod tests {
             current_revealed: false,
             publicly_revealed: false,
             blessing_mult: 1,
+            rule_mult_applies: true,
         };
         st.glasses[1] = GlassSlot {
             original_bottle: BottleKind::Hellquila,
@@ -146,6 +147,7 @@ mod tests {
             current_revealed: false,
             publicly_revealed: false,
             blessing_mult: 1,
+            rule_mult_applies: true,
         };
         st.glasses[2] = GlassSlot {
             original_bottle: BottleKind::Water,
@@ -154,6 +156,7 @@ mod tests {
             current_revealed: true,
             publicly_revealed: false,
             blessing_mult: 1,
+            rule_mult_applies: true,
         };
 
         let mask = action_mask(&st, &cfg);
@@ -198,6 +201,7 @@ mod tests {
                 current_revealed: false,
                 publicly_revealed: false,
                 blessing_mult: 1,
+                rule_mult_applies: true,
             },
             GlassSlot {
                 original_bottle: BottleKind::Belphemide,
@@ -206,6 +210,7 @@ mod tests {
                 current_revealed: false,
                 publicly_revealed: false,
                 blessing_mult: 1,
+                rule_mult_applies: true,
             },
             GlassSlot {
                 original_bottle: BottleKind::Water,
@@ -214,6 +219,7 @@ mod tests {
                 current_revealed: false,
                 publicly_revealed: false,
                 blessing_mult: 1,
+                rule_mult_applies: true,
             },
         ];
 
@@ -840,5 +846,355 @@ mod tests {
         step(&mut st_sd, &sd_dr, Action::NextRound).unwrap();
         assert_eq!(st_sd.round, 2);
         assert_eq!(st_sd.player_limit, sampled);
+    }
+
+    #[test]
+    fn verified_glass_cap_99_and_heaven_hell_replacement_rules() {
+        let mut cfg = GameConfig::default();
+        assert!(cfg.match_rules.cap_abv_after_rule_mult);
+        assert!(cfg.match_rules.rule_mult_only_initial_glasses);
+        assert!(cfg.match_rules.heaven_hell_resets_blessing);
+
+        cfg.match_rules.auto_skip_trivial_phases = false;
+        cfg.tricks.heaven_hell_skill_prob = [1.0, 1.0, 1.0, 1.0];
+
+        let mut st = reset(&cfg, 123);
+        st.phase = Phase::TrickPhase;
+        st.player_intox = 47;
+        st.player_limit = 50;
+        st.femme_intox = 0;
+        st.femme_limit = 387;
+        st.active_femme_tricks = FemmeTrickSet::EMPTY;
+        st.active_femme_tricks.insert(FemmeTrick::Triple);
+        st.active_hand[TrickKind::Blessing.index()] = 3;
+        st.active_hand[TrickKind::HeavenHell.index()] = 2;
+        st.active_hand[TrickKind::PukeyKiss.index()] = 1;
+        st.glasses = [
+            GlassSlot {
+                original_bottle: BottleKind::SataVodka,
+                original_revealed: true,
+                current_bottle: BottleKind::SataVodka,
+                current_revealed: true,
+                publicly_revealed: false,
+                blessing_mult: 27,
+                rule_mult_applies: true,
+            },
+            GlassSlot {
+                original_bottle: BottleKind::Hellquila,
+                original_revealed: false,
+                current_bottle: BottleKind::Hellquila,
+                current_revealed: false,
+                publicly_revealed: false,
+                blessing_mult: 12,
+                rule_mult_applies: true,
+            },
+            GlassSlot {
+                original_bottle: BottleKind::Water,
+                original_revealed: true,
+                current_bottle: BottleKind::Water,
+                current_revealed: true,
+                publicly_revealed: false,
+                blessing_mult: 1,
+                rule_mult_applies: true,
+            },
+        ];
+
+        // 1. Initial glass under Triple (x3) + Blessing (x27) hard-caps at +99 (not 297).
+        assert_eq!(
+            effective_abv_for_slot(
+                st.glasses[0].current_bottle,
+                st.glasses[0].blessing_mult,
+                st.glasses[0].rule_mult_applies,
+                &st,
+                &cfg,
+            ),
+            99
+        );
+        // Initial Water (-3) under Triple (x3) -> -9.
+        assert_eq!(
+            effective_abv_for_slot(
+                st.glasses[2].current_bottle,
+                st.glasses[2].blessing_mult,
+                st.glasses[2].rule_mult_applies,
+                &st,
+                &cfg,
+            ),
+            -9
+        );
+
+        // 2. Heaven & Hell (HellSpirytus) on blessed glass 1 replaces the whole glass:
+        //    resets blessing_mult to 1 and disables Triple -> +9 (not +27 or +99).
+        step(&mut st, &cfg, Action::PlayHeavenHellSpirytus(1)).unwrap();
+        assert_eq!(st.glasses[1].current_bottle, BottleKind::HellSpirytus);
+        assert_eq!(st.glasses[1].blessing_mult, 1);
+        assert!(!st.glasses[1].rule_mult_applies);
+        assert_eq!(
+            effective_abv_for_slot(
+                st.glasses[1].current_bottle,
+                st.glasses[1].blessing_mult,
+                st.glasses[1].rule_mult_applies,
+                &st,
+                &cfg,
+            ),
+            9
+        );
+        // Casting Blessing Lv4 (x5) on replaced HellSpirytus -> 9 * 5 = +45 (Triple still excluded).
+        step(&mut st, &cfg, Action::PlayBlessing(1)).unwrap();
+        assert_eq!(st.glasses[1].blessing_mult, 5);
+        assert_eq!(
+            effective_abv_for_slot(
+                st.glasses[1].current_bottle,
+                st.glasses[1].blessing_mult,
+                st.glasses[1].rule_mult_applies,
+                &st,
+                &cfg,
+            ),
+            45
+        );
+        // Casting Blessing Lv4 (x5) again -> 9 * 25 = 225 -> clamped to +99.
+        step(&mut st, &cfg, Action::PlayBlessing(1)).unwrap();
+        assert_eq!(
+            effective_abv_for_slot(
+                st.glasses[1].current_bottle,
+                st.glasses[1].blessing_mult,
+                st.glasses[1].rule_mult_applies,
+                &st,
+                &cfg,
+            ),
+            99
+        );
+
+        // 3. Heaven & Hell (Water) on glass 2 disables Triple -> -3 (not -9).
+        step(&mut st, &cfg, Action::PlayHeavenHellWater(2)).unwrap();
+        assert_eq!(st.glasses[2].current_bottle, BottleKind::Water);
+        assert_eq!(st.glasses[2].blessing_mult, 1);
+        assert!(!st.glasses[2].rule_mult_applies);
+        assert_eq!(
+            effective_abv_for_slot(
+                st.glasses[2].current_bottle,
+                st.glasses[2].blessing_mult,
+                st.glasses[2].rule_mult_applies,
+                &st,
+                &cfg,
+            ),
+            -3
+        );
+
+        // 4. PukeyKiss + PickGlass(0) transfers exactly +99 (not +297).
+        step(&mut st, &cfg, Action::PlayPukeyKiss).unwrap();
+        step(&mut st, &cfg, Action::EndTrickPhase).unwrap();
+        step(&mut st, &cfg, Action::PickGlass(0)).unwrap();
+        assert_eq!(st.last_turn_summary.kiss_transfer, 99);
+
+        // 5. Legacy config toggles & preset override still work, and TOML without
+        //    `rule_mult_only_initial_glasses` parses cleanly with default `true`.
+        let mut legacy_cfg = cfg.clone();
+        legacy_cfg.match_rules.cap_abv_after_rule_mult = false;
+        legacy_cfg.match_rules.rule_mult_only_initial_glasses = false;
+        legacy_cfg.match_rules.heaven_hell_resets_blessing = false;
+        let mut st_leg = reset(&legacy_cfg, 124);
+        st_leg.phase = Phase::TrickPhase;
+        st_leg.player_intox = 47;
+        st_leg.player_limit = 50;
+        st_leg.active_femme_tricks = FemmeTrickSet::EMPTY;
+        st_leg.active_femme_tricks.insert(FemmeTrick::Triple);
+        st_leg.active_hand[TrickKind::HeavenHell.index()] = 1;
+        st_leg.glasses[0] = GlassSlot {
+            original_bottle: BottleKind::SataVodka,
+            original_revealed: true,
+            current_bottle: BottleKind::SataVodka,
+            current_revealed: true,
+            publicly_revealed: false,
+            blessing_mult: 27,
+            rule_mult_applies: true,
+        };
+        st_leg.glasses[1] = GlassSlot {
+            original_bottle: BottleKind::Hellquila,
+            original_revealed: false,
+            current_bottle: BottleKind::Hellquila,
+            current_revealed: false,
+            publicly_revealed: false,
+            blessing_mult: 3,
+            rule_mult_applies: true,
+        };
+        assert_eq!(
+            effective_abv_for_slot(
+                st_leg.glasses[0].current_bottle,
+                st_leg.glasses[0].blessing_mult,
+                st_leg.glasses[0].rule_mult_applies,
+                &st_leg,
+                &legacy_cfg,
+            ),
+            297
+        );
+        step(&mut st_leg, &legacy_cfg, Action::PlayHeavenHellSpirytus(1)).unwrap();
+        assert_eq!(st_leg.glasses[1].blessing_mult, 3);
+        assert!(st_leg.glasses[1].rule_mult_applies);
+        assert_eq!(
+            effective_abv_for_slot(
+                st_leg.glasses[1].current_bottle,
+                st_leg.glasses[1].blessing_mult,
+                st_leg.glasses[1].rule_mult_applies,
+                &st_leg,
+                &legacy_cfg,
+            ),
+            81 // 9 * 3 (blessing) * 3 (Triple)
+        );
+
+        let legacy_toml: String = DEFAULT_CONFIG_TOML
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("rule_mult_only_initial_glasses"))
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n[presets.legacy_override.match_rules]\nrule_mult_only_initial_glasses = false\n";
+        let parsed_default = GameConfig::from_toml_str(&legacy_toml, None).unwrap();
+        assert!(parsed_default.match_rules.rule_mult_only_initial_glasses);
+        let parsed_ov = GameConfig::from_toml_str(&legacy_toml, Some("legacy_override")).unwrap();
+        assert!(!parsed_ov.match_rules.rule_mult_only_initial_glasses);
+
+        // 6. Failed Heaven & Hell timing roll still replaces the glass (resets blessing & clears Triple).
+        let mut fail_cfg = cfg.clone();
+        fail_cfg.tricks.heaven_hell_skill_prob = [0.0; 4];
+        let mut st_fail = reset(&fail_cfg, 125);
+        st_fail.phase = Phase::TrickPhase;
+        st_fail.player_intox = 20;
+        st_fail.active_femme_tricks = FemmeTrickSet::EMPTY;
+        st_fail.active_femme_tricks.insert(FemmeTrick::Triple);
+        st_fail.active_hand[TrickKind::HeavenHell.index()] = 1;
+        st_fail.glasses[0] = GlassSlot {
+            original_bottle: BottleKind::Hellquila,
+            original_revealed: false,
+            current_bottle: BottleKind::Hellquila,
+            current_revealed: false,
+            publicly_revealed: false,
+            blessing_mult: 9,
+            rule_mult_applies: true,
+        };
+        step(&mut st_fail, &fail_cfg, Action::PlayHeavenHellSpirytus(0)).unwrap();
+        assert_eq!(st_fail.glasses[0].current_bottle, BottleKind::Water);
+        assert_eq!(st_fail.glasses[0].blessing_mult, 1);
+        assert!(!st_fail.glasses[0].rule_mult_applies);
+        assert_eq!(
+            effective_abv_for_slot(
+                st_fail.glasses[0].current_bottle,
+                st_fail.glasses[0].blessing_mult,
+                st_fail.glasses[0].rule_mult_applies,
+                &st_fail,
+                &fail_cfg,
+            ),
+            -3
+        );
+
+        // 7. Negative -99 clamping (water_blessable = true) and Astaquila > 99 clamping.
+        let mut neg_cfg = cfg.clone();
+        neg_cfg.match_rules.water_blessable = true;
+        let mut st_neg = reset(&neg_cfg, 126);
+        st_neg.active_femme_tricks = FemmeTrickSet::EMPTY;
+        st_neg.active_femme_tricks.insert(FemmeTrick::Triple);
+        st_neg.astaquila_abv = 150;
+        assert_eq!(base_abv_for(BottleKind::Astaquila, &st_neg, &neg_cfg), 99);
+        assert_eq!(
+            effective_abv_for_slot(BottleKind::Astaquila, 3, true, &st_neg, &neg_cfg),
+            99
+        );
+        assert_eq!(
+            effective_abv_for_slot(BottleKind::Water, 20, true, &st_neg, &neg_cfg),
+            -99
+        );
+
+        // 8. PublicHeuristic & Omniscient Femme AI prefer replaced HellSpirytus (+9)
+        //    over initial Triple Hellquila (+15); Decree flips Water to +3 vs +9;
+        //    FemmeBlessing compares player (+15) > femme (+9) cleanly.
+        for mode in [FemmeAiMode::PublicHeuristic, FemmeAiMode::Omniscient] {
+            let mut ai_cfg = cfg.clone();
+            ai_cfg.femme.ai_mode = mode;
+            ai_cfg.match_rules.auto_skip_trivial_phases = false;
+            let mut st_ai = reset(&ai_cfg, 127);
+            st_ai.phase = Phase::PickOneGlass;
+            st_ai.player_limit = 50;
+            st_ai.femme_limit = 100;
+            st_ai.active_femme_tricks = FemmeTrickSet::EMPTY;
+            st_ai.active_femme_tricks.insert(FemmeTrick::Triple);
+            st_ai.active_femme_tricks.insert(FemmeTrick::FemmeBlessing);
+            st_ai.offered_bottles = [BottleKind::Hellquila; 3];
+            st_ai.glasses = [
+                GlassSlot {
+                    original_bottle: BottleKind::Hellquila,
+                    original_revealed: true,
+                    current_bottle: BottleKind::Hellquila,
+                    current_revealed: true,
+                    publicly_revealed: true,
+                    blessing_mult: 1,
+                    rule_mult_applies: true, // +15
+                },
+                GlassSlot {
+                    original_bottle: BottleKind::Hellquila,
+                    original_revealed: false,
+                    current_bottle: BottleKind::HellSpirytus,
+                    current_revealed: true,
+                    publicly_revealed: true,
+                    blessing_mult: 1,
+                    rule_mult_applies: false, // +9
+                },
+                GlassSlot {
+                    original_bottle: BottleKind::Hellquila,
+                    original_revealed: true,
+                    current_bottle: BottleKind::Hellquila,
+                    current_revealed: true,
+                    publicly_revealed: true,
+                    blessing_mult: 1,
+                    rule_mult_applies: true, // +15
+                },
+            ];
+            step(&mut st_ai, &ai_cfg, Action::PickGlass(0)).unwrap();
+            assert_eq!(st_ai.last_turn_summary.femme_glass_indices[0], 1);
+            assert_eq!(st_ai.last_turn_summary.femme_delta, 9);
+            assert_eq!(st_ai.last_turn_summary.player_delta, 15);
+            // Player drank +15 > Femme +9 -> triggers FemmeBlessing -10 penalty (50 -> 40)
+            // because Triple does not apply to Femme's Heaven & Hell replacement glass!
+            assert_eq!(st_ai.player_limit, 40);
+        }
+
+        // Decree + Triple + Heaven & Hell Water: Femme takes +3 (not +9).
+        let mut dec_cfg = cfg.clone();
+        dec_cfg.match_rules.auto_skip_trivial_phases = false;
+        let mut st_dec = reset(&dec_cfg, 128);
+        st_dec.phase = Phase::PickOneGlass;
+        st_dec.femme_intox = 10;
+        st_dec.femme_limit = 100;
+        st_dec.active_femme_tricks = FemmeTrickSet::EMPTY;
+        st_dec.active_femme_tricks.insert(FemmeTrick::Triple);
+        st_dec.active_femme_tricks.insert(FemmeTrick::Decree);
+        st_dec.glasses = [
+            GlassSlot {
+                original_bottle: BottleKind::Belphemide,
+                original_revealed: true,
+                current_bottle: BottleKind::Belphemide,
+                current_revealed: true,
+                publicly_revealed: true,
+                blessing_mult: 1,
+                rule_mult_applies: true,
+            },
+            GlassSlot {
+                original_bottle: BottleKind::Hellquila,
+                original_revealed: false,
+                current_bottle: BottleKind::Water,
+                current_revealed: true,
+                publicly_revealed: true,
+                blessing_mult: 1,
+                rule_mult_applies: false, // -3, under Decree -> +3 to Femme
+            },
+            GlassSlot {
+                original_bottle: BottleKind::Hellquila,
+                original_revealed: false,
+                current_bottle: BottleKind::Water,
+                current_revealed: true,
+                publicly_revealed: true,
+                blessing_mult: 1,
+                rule_mult_applies: false,
+            },
+        ];
+        step(&mut st_dec, &dec_cfg, Action::PickGlass(0)).unwrap();
+        assert_eq!(st_dec.last_turn_summary.femme_delta, 3);
     }
 }

@@ -314,16 +314,18 @@ pub fn unrevealed_pool(state: &GameState) -> [u8; NUM_BOTTLES] {
 #[inline]
 pub fn base_abv_for(bottle: BottleKind, state: &GameState, cfg: &GameConfig) -> i32 {
     match bottle {
-        BottleKind::Astaquila => state.astaquila_abv,
+        BottleKind::Astaquila => state.astaquila_abv.min(cfg.match_rules.max_glass_abv),
         _ => cfg.drinks.base_abv(bottle),
     }
 }
 
-/// Compute the effective ABV of a bottle given a glass blessing multiplier and active rule multiplier.
+/// Compute the effective ABV of a bottle given a glass blessing multiplier, whether turn-start
+/// rule multipliers (Double / Triple) apply to this slot, and active rules.
 #[inline]
-pub fn effective_abv_for(
+pub fn effective_abv_for_slot(
     bottle: BottleKind,
     blessing_mult: u8,
+    rule_mult_applies: bool,
     state: &GameState,
     cfg: &GameConfig,
 ) -> i32 {
@@ -335,12 +337,27 @@ pub fn effective_abv_for(
     };
     let max_abv = cfg.match_rules.max_glass_abv;
     let blessed = base.saturating_mul(mult).clamp(-max_abv, max_abv);
-    let rule_mult = state.abv_mult();
+    let rule_mult = if rule_mult_applies {
+        state.abv_mult()
+    } else {
+        1
+    };
     if cfg.match_rules.cap_abv_after_rule_mult {
         blessed.saturating_mul(rule_mult).clamp(-max_abv, max_abv)
     } else {
         blessed.saturating_mul(rule_mult)
     }
+}
+
+/// Compute the effective ABV of an initially poured bottle (`rule_mult_applies = true`).
+#[inline]
+pub fn effective_abv_for(
+    bottle: BottleKind,
+    blessing_mult: u8,
+    state: &GameState,
+    cfg: &GameConfig,
+) -> i32 {
+    effective_abv_for_slot(bottle, blessing_mult, true, state, cfg)
 }
 
 /// Advance the game by a single action ID (`0..NUM_ACTIONS`).
@@ -536,7 +553,7 @@ fn apply_action_inner(
             let idx = g as usize;
             let slot = &mut state.glasses[idx];
             // Unconditionally update `blessing_mult` so blessing an unrevealed Water
-            // never leaks its identity through Block 9 observation (`effective_abv_for`
+            // never leaks its identity through Block 9 observation (`effective_abv_for_slot`
             // ignores `blessing_mult` on Water when `!water_blessable`).
             let cap = cfg.match_rules.max_glass_abv as u32;
             slot.blessing_mult = ((slot.blessing_mult as u32) * mult).min(cap) as u8;
@@ -736,6 +753,9 @@ fn apply_heaven_hell(
     if cfg.match_rules.heaven_hell_resets_blessing {
         slot.blessing_mult = 1;
     }
+    if cfg.match_rules.rule_mult_only_initial_glasses {
+        slot.rule_mult_applies = false;
+    }
     slot.current_bottle = result_bottle;
     slot.current_revealed = true;
     slot.publicly_revealed = true;
@@ -773,7 +793,13 @@ fn resolve_drinking(
         player_glass_indices[k] = g_idx as u8;
         player_bottles[k] = slot.current_bottle;
 
-        let raw = effective_abv_for(slot.current_bottle, slot.blessing_mult, state, cfg);
+        let raw = effective_abv_for_slot(
+            slot.current_bottle,
+            slot.blessing_mult,
+            slot.rule_mult_applies,
+            state,
+            cfg,
+        );
         player_cmp_abv += raw;
 
         let mut d = if two_hand_halved && raw > 0 {
@@ -849,7 +875,13 @@ fn resolve_drinking(
         femme_glass_indices[k] = g_idx as u8;
         femme_bottles[k] = slot.current_bottle;
 
-        let raw = effective_abv_for(slot.current_bottle, slot.blessing_mult, state, cfg);
+        let raw = effective_abv_for_slot(
+            slot.current_bottle,
+            slot.blessing_mult,
+            slot.rule_mult_applies,
+            state,
+            cfg,
+        );
         femme_cmp_abv += raw;
         femme_delta += if decree { -raw } else { raw };
     }
@@ -1145,6 +1177,7 @@ fn enter_trick_phase(state: &mut GameState) {
             current_revealed: false,
             publicly_revealed: false,
             blessing_mult: 1,
+            rule_mult_applies: true,
         };
     }
     state.phase = Phase::TrickPhase;
@@ -1349,15 +1382,22 @@ fn choose_femme_glass(state: &mut GameState, cfg: &GameConfig, candidates: &[usi
             for &g in candidates {
                 let slot = state.glasses[g];
                 let expected_dmg_scaled = if slot.publicly_revealed {
-                    let raw = effective_abv_for(slot.current_bottle, slot.blessing_mult, state, cfg);
+                    let raw = effective_abv_for_slot(
+                        slot.current_bottle,
+                        slot.blessing_mult,
+                        slot.rule_mult_applies,
+                        state,
+                        cfg,
+                    );
                     (if decree { -raw } else { raw }).saturating_mul(scale)
                 } else {
                     let mut sum = 0i32;
                     for (b_idx, &cnt) in public_pool.iter().enumerate() {
                         if cnt > 0 {
-                            let raw = effective_abv_for(
+                            let raw = effective_abv_for_slot(
                                 BottleKind::ALL[b_idx],
                                 slot.blessing_mult,
+                                slot.rule_mult_applies,
                                 state,
                                 cfg,
                             );
@@ -1386,7 +1426,13 @@ fn choose_femme_glass(state: &mut GameState, cfg: &GameConfig, candidates: &[usi
             let mut best_n = 0usize;
             for &g in candidates {
                 let slot = state.glasses[g];
-                let raw = effective_abv_for(slot.current_bottle, slot.blessing_mult, state, cfg);
+                let raw = effective_abv_for_slot(
+                    slot.current_bottle,
+                    slot.blessing_mult,
+                    slot.rule_mult_applies,
+                    state,
+                    cfg,
+                );
                 let dmg = if decree { -raw } else { raw };
                 if dmg < best_val {
                     best_val = dmg;

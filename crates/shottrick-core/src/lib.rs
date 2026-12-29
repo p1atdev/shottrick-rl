@@ -513,7 +513,7 @@ mod tests {
         let mut cfg = GameConfig::default();
         cfg.match_rules.auto_skip_trivial_phases = false;
         cfg.drinks.allow_duplicate_bottles = false;
-        cfg.drinks.drink_weights = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0];
+        cfg.drinks.drink_weights = [1.0; NUM_BASE_BOTTLES];
 
         // Armageddon + SuddenDeath => [HellSpirytus; 3]
         let mut st = reset(&cfg, 9);
@@ -1423,6 +1423,61 @@ mod tests {
             + st_hs.active_hand[TrickKind::TwoHand.index()]
             + st_hs.active_hand[TrickKind::CoolOff.index()];
         assert_eq!(basic_draws, 1);
+
+        // 2c. Hellmoth (+1) is in default pool, draws from {Check, TwoHand, CoolOff}, and is excluded by SuddenDeath.
+        assert_eq!(cfg.drinks.hellmoth, 1);
+        assert!(cfg.drinks.drink_weights[BottleKind::Hellmoth.index()] > 0.0);
+        let mut st_hm = reset(&cfg, 306);
+        st_hm.phase = Phase::PickOneGlass;
+        st_hm.player_limit = 50;
+        st_hm.femme_limit = 100;
+        st_hm.active_hand = [0; NUM_TRICKS];
+        st_hm.glasses = [
+            GlassSlot {
+                original_bottle: BottleKind::Hellmoth,
+                original_revealed: true,
+                current_bottle: BottleKind::Hellmoth,
+                current_revealed: true,
+                publicly_revealed: true,
+                blessing_mult: 1,
+                rule_mult_applies: true,
+            },
+            GlassSlot {
+                original_bottle: BottleKind::Water,
+                original_revealed: true,
+                current_bottle: BottleKind::Water,
+                current_revealed: true,
+                publicly_revealed: true,
+                blessing_mult: 1,
+                rule_mult_applies: true,
+            },
+            GlassSlot {
+                original_bottle: BottleKind::Water,
+                original_revealed: true,
+                current_bottle: BottleKind::Water,
+                current_revealed: true,
+                publicly_revealed: true,
+                blessing_mult: 1,
+                rule_mult_applies: true,
+            },
+        ];
+        step(&mut st_hm, &cfg, Action::PickGlass(0)).unwrap();
+        assert_eq!(st_hm.last_turn_summary.player_delta, 1);
+        assert_eq!(st_hm.total_active_hand(), 1);
+        let hm_basic = st_hm.active_hand[TrickKind::Check.index()]
+            + st_hm.active_hand[TrickKind::TwoHand.index()]
+            + st_hm.active_hand[TrickKind::CoolOff.index()];
+        assert_eq!(hm_basic, 1);
+
+        // SuddenDeath excludes Hellmoth (+1 < 5).
+        for seed in 0..30u64 {
+            let mut st_sd = reset(&cfg, 400 + seed);
+            st_sd.phase = Phase::FemmeTrickDecision;
+            st_sd.proposed_femme_tricks = FemmeTrickSet::EMPTY;
+            st_sd.proposed_femme_tricks.insert(FemmeTrick::SuddenDeath);
+            step(&mut st_sd, &cfg, Action::AcceptFemmeTrick).unwrap();
+            assert!(!st_sd.offered_bottles.contains(&BottleKind::Hellmoth));
+        }
 
         // 3. Resetting Shot is legal solo and consumes itself cleanly.
         let mut st_rs = reset(&cfg, 303);

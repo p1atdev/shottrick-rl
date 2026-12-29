@@ -2,8 +2,8 @@
 
 use std::fmt;
 
-pub const NUM_BOTTLES: usize = 11;
-pub const NUM_BASE_BOTTLES: usize = 10; // IDs 0..=9 (excludes dynamic Astaquila)
+pub const NUM_BOTTLES: usize = 12;
+pub const NUM_BASE_BOTTLES: usize = 11; // IDs 0..=10 (excludes dynamic Astaquila)
 pub const NUM_TRICKS: usize = 10;
 pub const NUM_FEMME_TRICKS: usize = 15;
 pub const NUM_GLASSES: usize = 3;
@@ -23,7 +23,8 @@ pub enum BottleKind {
     Asmolet = 7,
     Water = 8,
     HellSpirytus = 9,
-    Astaquila = 10,
+    Hellmoth = 10,
+    Astaquila = 11,
 }
 
 impl BottleKind {
@@ -38,6 +39,7 @@ impl BottleKind {
         Self::Asmolet,
         Self::Water,
         Self::HellSpirytus,
+        Self::Hellmoth,
         Self::Astaquila,
     ];
 
@@ -67,6 +69,7 @@ impl BottleKind {
             Self::Asmolet => "Asmolet",
             Self::Water => "Water",
             Self::HellSpirytus => "HellSpirytus",
+            Self::Hellmoth => "Hellmoth",
             Self::Astaquila => "Astaquila",
         }
     }

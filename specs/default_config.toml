@@ -78,9 +78,10 @@ leviavitt = 5
 asmolet = 1
 water = -3
 hell_spirytus = 9
-# Spawn weights for IDs 0..=9 (0.0 = excluded from base bottle pool)
-# Order: hellquila, belphemide, sata_vodka, mamontlow, belzebabon, luciferbuxan, leviavitt, asmolet, water, hell_spirytus
-drink_weights = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0]
+hellmoth = 1
+# Spawn weights for IDs 0..=10 (0.0 = excluded from base bottle pool)
+# Order: hellquila, belphemide, sata_vodka, mamontlow, belzebabon, luciferbuxan, leviavitt, asmolet, water, hell_spirytus, hellmoth
+drink_weights = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 1.0]
 allow_duplicate_bottles = true        # [Verified] Duplicates can appear among the 3 offered bottles
 hell_spirytus_draws_card = true       # [Verified] Draws Check/TwoHand/CoolOff (same as Hellquila)
 
@@ -154,8 +155,8 @@ initial_hand_size = 1
 tricks_enabled = false
 
 [presets.stage1_basic.drinks]
-# Hellquila (+5) and Water (-3) so Check has real information value (C4 fix)
-drink_weights = [2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0]
+# Hellquila (+5), Hellmoth (+1), and Water (-3) so Check has real information value (C4 fix)
+drink_weights = [2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0]
 
 [presets.stage1_basic.tricks]
 unlocked_max_levels = [4, 4, 4, 0, 0, 0, 0, 0, 0, 0]

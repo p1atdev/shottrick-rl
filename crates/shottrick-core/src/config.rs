@@ -11,6 +11,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_one() -> i32 {
+    1
+}
+
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FemmeAiMode {
@@ -112,6 +116,8 @@ pub struct DrinksConfig {
     pub asmolet: i32,
     pub water: i32,
     pub hell_spirytus: i32,
+    #[serde(default = "default_one")]
+    pub hellmoth: i32,
     pub drink_weights: [f32; NUM_BASE_BOTTLES],
     pub allow_duplicate_bottles: bool,
     pub hell_spirytus_draws_card: bool,
@@ -131,6 +137,7 @@ impl DrinksConfig {
             BottleKind::Asmolet => self.asmolet,
             BottleKind::Water => self.water,
             BottleKind::HellSpirytus => self.hell_spirytus,
+            BottleKind::Hellmoth => self.hellmoth,
             BottleKind::Astaquila => 0, // Dynamic snapshot used from GameState::astaquila_abv via engine::base_abv_for
         }
     }
@@ -335,6 +342,7 @@ struct DrinksOverride {
     asmolet: Option<i32>,
     water: Option<i32>,
     hell_spirytus: Option<i32>,
+    hellmoth: Option<i32>,
     drink_weights: Option<[f32; NUM_BASE_BOTTLES]>,
     allow_duplicate_bottles: Option<bool>,
     hell_spirytus_draws_card: Option<bool>,
@@ -613,6 +621,7 @@ impl GameConfig {
             set_opt!(asmolet);
             set_opt!(water);
             set_opt!(hell_spirytus);
+            set_opt!(hellmoth);
             set_opt!(drink_weights);
             set_opt!(allow_duplicate_bottles);
             set_opt!(hell_spirytus_draws_card);

@@ -1457,26 +1457,29 @@ fn choose_femme_glass(state: &mut GameState, cfg: &GameConfig, candidates: &[usi
     }
 }
 
+fn draw_basic_trick(state: &mut GameState, cfg: &GameConfig) -> Option<TrickKind> {
+    let mut choices = [TrickKind::Check; 3];
+    let mut n = 0usize;
+    for t in [TrickKind::Check, TrickKind::TwoHand, TrickKind::CoolOff] {
+        if cfg.tricks.unlocked_max_levels[t.index()] > 0 {
+            choices[n] = t;
+            n += 1;
+        }
+    }
+    if n == 0 {
+        None
+    } else {
+        Some(choices[state.rng.gen_range_usize(n)])
+    }
+}
+
 fn draw_trick_for_bottle(
     state: &mut GameState,
     cfg: &GameConfig,
     bottle: BottleKind,
 ) -> Option<TrickKind> {
     let candidate = match bottle {
-        BottleKind::Hellquila => {
-            let mut choices = [TrickKind::Check; 3];
-            let mut n = 0usize;
-            for t in [TrickKind::Check, TrickKind::TwoHand, TrickKind::CoolOff] {
-                if cfg.tricks.unlocked_max_levels[t.index()] > 0 {
-                    choices[n] = t;
-                    n += 1;
-                }
-            }
-            if n == 0 {
-                return None;
-            }
-            return Some(choices[state.rng.gen_range_usize(n)]);
-        }
+        BottleKind::Hellquila | BottleKind::Hellmoth => return draw_basic_trick(state, cfg),
         BottleKind::Belphemide => Some(TrickKind::BellOfConfusion),
         BottleKind::SataVodka => Some(TrickKind::Breakthrough),
         BottleKind::Mamontlow => Some(TrickKind::Blessing),
@@ -1487,18 +1490,7 @@ fn draw_trick_for_bottle(
         BottleKind::Water | BottleKind::Astaquila => None,
         BottleKind::HellSpirytus => {
             if cfg.drinks.hell_spirytus_draws_card {
-                let mut choices = [TrickKind::Check; 3];
-                let mut n = 0usize;
-                for t in [TrickKind::Check, TrickKind::TwoHand, TrickKind::CoolOff] {
-                    if cfg.tricks.unlocked_max_levels[t.index()] > 0 {
-                        choices[n] = t;
-                        n += 1;
-                    }
-                }
-                if n == 0 {
-                    return None;
-                }
-                return Some(choices[state.rng.gen_range_usize(n)]);
+                return draw_basic_trick(state, cfg);
             } else {
                 None
             }

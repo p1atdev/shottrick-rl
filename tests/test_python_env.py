@@ -27,12 +27,13 @@ def _sample_legal_actions(masks: np.ndarray, rng: np.random.Generator) -> np.nda
 
 
 def test_constants_and_presets():
-    assert OBS_DIM == 134
+    assert OBS_DIM == 135
     assert NUM_ACTIONS == 48
     assert len(shottrick.ACTION_NAMES) == NUM_ACTIONS
     assert len(shottrick.TRICK_NAMES) == 10
     assert len(shottrick.FEMME_TRICK_NAMES) == 15
-    assert len(shottrick.BOTTLE_NAMES) == 11
+    assert len(shottrick.BOTTLE_NAMES) == 12
+    assert "Hellmoth" in shottrick.BOTTLE_NAMES
     for expected in (
         "stage1_basic",
         "stage2_full_tricks",

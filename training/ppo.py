@@ -190,9 +190,9 @@ class DeepSetsActorCritic(nn.Module):
         glass_dim: int = 64,
     ) -> None:
         super().__init__()
-        if obs_dim != 134 or num_actions != 48:
+        if obs_dim != 135 or num_actions != 48:
             raise ValueError(
-                f"DeepSetsActorCritic requires obs_dim=134 and num_actions=48, "
+                f"DeepSetsActorCritic requires obs_dim=135 and num_actions=48, "
                 f"got ({obs_dim}, {num_actions})"
             )
         if hidden_dim < 1:
@@ -218,8 +218,8 @@ class DeepSetsActorCritic(nn.Module):
             nn.SiLU(),
         )
 
-        # Global Residual MLP over 110 non-glass features + symmetric (mean, max) pooled glasses
-        self.in_proj = _orthogonal_init(nn.Linear(110 + 2 * glass_dim, hidden_dim))
+        # Global Residual MLP over 111 non-glass features + symmetric (mean, max) pooled glasses
+        self.in_proj = _orthogonal_init(nn.Linear(111 + 2 * glass_dim, hidden_dim))
         self.in_norm = nn.LayerNorm(hidden_dim)
         self.blocks = nn.ModuleList([ResidualBlock(hidden_dim) for _ in range(num_blocks)])
         self.ctx_norm = nn.LayerNorm(hidden_dim)
@@ -265,8 +265,8 @@ class DeepSetsActorCritic(nn.Module):
                 f"expected 2D obs of shape (B, {self.obs_dim}), got {tuple(obs.shape)}"
             )
         b = obs.shape[0]
-        non_glass = torch.cat((obs[:, 0:105], obs[:, 129:134]), dim=-1)  # [B, 110]
-        glass_in = obs[:, 105:129].reshape(b, 3, 8)
+        non_glass = torch.cat((obs[:, 0:106], obs[:, 130:135]), dim=-1)  # [B, 111]
+        glass_in = obs[:, 106:130].reshape(b, 3, 8)
 
         g_h = self.glass_enc(glass_in)  # [B, 3, glass_dim]
         g_mean = g_h.mean(dim=1)
@@ -451,7 +451,7 @@ def _load_compatible_state_dict(
     model: ActorCriticModel,
     ckpt: dict,
 ) -> bool:
-    """Load checkpoint weights into `model`, seamlessly upgrading legacy MLP `(131, 45)` -> `(134, 48)`.
+    """Load checkpoint weights into `model`, seamlessly upgrading legacy `(131, 45)` or `(134, 48)` -> `(135, 48)`.
 
     Returns `True` if a legacy dimension upgrade was applied, `False` on exact match.
     Raises `ValueError` on any incompatible architecture.
@@ -469,30 +469,61 @@ def _load_compatible_state_dict(
         model.load_state_dict(ckpt["model_state_dict"])
         return False
 
-    # Allow clean zero-padded upgrade from Phase 4 MLP (131, 45) -> Phase 5 MLP (134, 48)
+    # Allow clean zero-padded upgrade from legacy MLP (131, 45) or (134, 48) -> (135, 48)
     if (
         type(model) is MaskedActorCritic
         and expected_arch["arch_type"] == "mlp"
         and norm_ckpt_arch.get("arch_type") == "mlp"
         and norm_ckpt_arch.get("hidden_dim") == model.hidden_dim
         and norm_ckpt_arch.get("num_blocks") == model.num_blocks
-        and norm_ckpt_arch.get("obs_dim") == 131
-        and norm_ckpt_arch.get("num_actions") == 45
-        and model.obs_dim == 134
+        and model.obs_dim == 135
+        and model.num_actions == 48
+        and (
+            (norm_ckpt_arch.get("obs_dim") == 131 and norm_ckpt_arch.get("num_actions") == 45)
+            or (norm_ckpt_arch.get("obs_dim") == 134 and norm_ckpt_arch.get("num_actions") == 48)
+        )
+    ):
+        old_obs = int(norm_ckpt_arch["obs_dim"])
+        old_act = int(norm_ckpt_arch["num_actions"])
+        src = ckpt["model_state_dict"]
+        dst = model.state_dict()
+        for k, v in src.items():
+            if k == "in_proj.weight":
+                # Insert zero column at slot 101 (Hellmoth) and shift 101..old_obs -> 102..old_obs+1.
+                dst[k].zero_()
+                dst[k][:, :101].copy_(v[:, :101])
+                dst[k][:, 102 : 102 + (old_obs - 101)].copy_(v[:, 101:old_obs])
+            elif k == "actor_head.3.weight" and old_act < 48:
+                dst[k][:old_act].copy_(v)
+            elif k == "actor_head.3.bias" and old_act < 48:
+                dst[k][:old_act].copy_(v)
+                dst[k][old_act:].zero_()
+            else:
+                dst[k].copy_(v)
+        model.load_state_dict(dst)
+        return True
+
+    # Allow clean zero-padded upgrade from legacy DeepSets (134, 48) -> (135, 48)
+    if (
+        type(model) is DeepSetsActorCritic
+        and expected_arch["arch_type"] == "deepsets"
+        and norm_ckpt_arch.get("arch_type") == "deepsets"
+        and norm_ckpt_arch.get("hidden_dim") == model.hidden_dim
+        and norm_ckpt_arch.get("num_blocks") == model.num_blocks
+        and norm_ckpt_arch.get("glass_dim", 64) == model.glass_dim
+        and norm_ckpt_arch.get("obs_dim") == 134
+        and norm_ckpt_arch.get("num_actions") == 48
+        and model.obs_dim == 135
         and model.num_actions == 48
     ):
         src = ckpt["model_state_dict"]
         dst = model.state_dict()
         for k, v in src.items():
             if k == "in_proj.weight":
-                # Zero-pad new obs columns 131..134 so stage 1..3 outputs remain bit-identical.
+                # Insert zero column at non_glass slot 101 (Hellmoth) and shift remaining columns +1.
                 dst[k].zero_()
-                dst[k][:, :131].copy_(v)
-            elif k == "actor_head.3.weight":
-                dst[k][:45].copy_(v)
-            elif k == "actor_head.3.bias":
-                dst[k][:45].copy_(v)
-                dst[k][45:].zero_()
+                dst[k][:, :101].copy_(v[:, :101])
+                dst[k][:, 102:].copy_(v[:, 101:])
             else:
                 dst[k].copy_(v)
         model.load_state_dict(dst)

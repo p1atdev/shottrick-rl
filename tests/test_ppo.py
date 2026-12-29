@@ -324,8 +324,8 @@ def test_deepsets_permutation_equivariance_and_training(tmp_path: Path):
     ):
         obs_p = obs.clone()
         for new_g, old_g in enumerate(perm):
-            obs_p[:, 105 + new_g * 8 : 105 + (new_g + 1) * 8] = obs[
-                :, 105 + old_g * 8 : 105 + (old_g + 1) * 8
+            obs_p[:, 106 + new_g * 8 : 106 + (new_g + 1) * 8] = obs[
+                :, 106 + old_g * 8 : 106 + (old_g + 1) * 8
             ]
         with torch.no_grad():
             p_logits, p_val = model(obs_p)

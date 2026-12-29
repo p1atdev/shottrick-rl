@@ -332,27 +332,28 @@ mod tests {
         st.glasses[1].publicly_revealed = true; // Publicly revealed => 1.0
 
         encode_observation(&st, &cfg, &mut o);
-        assert_eq!(o[105], 0.5); // G0 privately revealed
-        assert_eq!(o[105 + 1], 0.08); // Astaquila effective ABV = 8 / 100
-        assert!((o[105 + 5] - 0.5).abs() < 1e-6); // TwoHand Lv4 50% halving survival
-        assert_eq!(o[105 + 8], 1.0); // G1 publicly revealed
-        assert_eq!(o[105 + 8 + 1], -0.03); // Water
+        assert_eq!(o[91 + BottleKind::Astaquila.index()], 1.0 / 3.0);
+        assert_eq!(o[106], 0.5); // G0 privately revealed
+        assert_eq!(o[106 + 1], 0.08); // Astaquila effective ABV = 8 / 100
+        assert!((o[106 + 5] - 0.5).abs() < 1e-6); // TwoHand Lv4 50% halving survival
+        assert_eq!(o[106 + 8], 1.0); // G1 publicly revealed
+        assert_eq!(o[106 + 8 + 1], -0.03); // Water
         // Under Decree, Water(-3) deals +3 to Femme => 18+3=21, but LastCall requires >=30 => not lethal!
-        assert_eq!(o[105 + 8 + 6], 0.0);
+        assert_eq!(o[106 + 8 + 6], 0.0);
 
         // M2: DiscardExcess zeroes Block 8 & Block 9
         st.phase = Phase::DiscardExcess;
         encode_observation(&st, &cfg, &mut o);
-        assert!(o[91..129].iter().all(|&v| v == 0.0));
+        assert!(o[91..130].iter().all(|&v| v == 0.0));
 
         // M3: include_bayesian_features = false zeroes unrevealed glass features, keeps revealed
         cfg.observation.include_bayesian_features = false;
         st.phase = Phase::TrickPhase;
         st.glasses[2].current_revealed = false;
         encode_observation(&st, &cfg, &mut o);
-        assert_eq!(o[105 + 1], 0.08); // G0 revealed still exact
-        assert!(o[105 + 16 + 3..105 + 16 + 8].iter().all(|&v| v == 0.0)); // G2 unrevealed zeroed
-        assert_eq!(o[105 + 16 + 1], 0.0); // G2 unrevealed exp_abv zeroed
+        assert_eq!(o[106 + 1], 0.08); // G0 revealed still exact
+        assert!(o[106 + 16 + 3..106 + 16 + 8].iter().all(|&v| v == 0.0)); // G2 unrevealed zeroed
+        assert_eq!(o[106 + 16 + 1], 0.0); // G2 unrevealed exp_abv zeroed
 
         // 2. H3 Atomic error validation: illegal action in slot 3 must leave ALL slots & buffers untouched
         for threshold in [1usize, usize::MAX] {
@@ -490,21 +491,21 @@ mod tests {
         encode_observation(&st, &cfg, &mut o1);
 
         // G0: revealed SataVodka x27 under Triple hard-caps at +0.99 (not +2.97).
-        assert!((o1[105 + 1] - 0.99).abs() < 1e-6);
-        assert_eq!(o1[105 + 6], 1.0); // lethal
-        assert_eq!(o1[105 + 7], 1.0); // overkill
+        assert!((o1[106 + 1] - 0.99).abs() < 1e-6);
+        assert_eq!(o1[106 + 6], 1.0); // lethal
+        assert_eq!(o1[106 + 7], 1.0); // overkill
 
         // G1: publicly replaced HellSpirytus (+9, rule_mult_applies=false, blessing=1)
-        assert_eq!(o1[105 + 8], 1.0);
-        assert!((o1[105 + 8 + 1] - 0.09).abs() < 1e-6);
-        assert_eq!(o1[105 + 8 + 2], 0.0); // blessing reset to 1
-        assert_eq!(o1[105 + 8 + 6], 0.0); // +9 < 20 (not lethal!)
-        assert_eq!(o1[105 + 8 + 7], 0.0);
+        assert_eq!(o1[106 + 8], 1.0);
+        assert!((o1[106 + 8 + 1] - 0.09).abs() < 1e-6);
+        assert_eq!(o1[106 + 8 + 2], 0.0); // blessing reset to 1
+        assert_eq!(o1[106 + 8 + 6], 0.0); // +9 < 20 (not lethal!)
+        assert_eq!(o1[106 + 8 + 7], 0.0);
 
         // G2: unrevealed heavily-blessed (x15) under Triple.
         // With `water_blessable = true`:
         // U_pool = {Hellquila (+5*15*3 -> +99), Water (-3*15*3 -> -99)} -> E[ABV] = (99 - 99)/2 = 0.0.
-        assert!((o1[105 + 16 + 1] - 0.0).abs() < 1e-5);
+        assert!((o1[106 + 16 + 1] - 0.0).abs() < 1e-5);
 
         // Also check Water(-3) x Blessing(4) = -12 (-0.12) and under Decree +12 to Femme.
         let mut st_w = st;
@@ -523,8 +524,18 @@ mod tests {
         };
         let mut ow = [0.0f32; OBS_DIM];
         encode_observation(&st_w, &cfg, &mut ow);
-        assert!((ow[105 + 1] - (-0.12)).abs() < 1e-6);
-        assert_eq!(ow[105 + 6], 1.0); // 90 + 12 = 102 >= 100 (lethal under Decree!)
+        assert!((ow[106 + 1] - (-0.12)).abs() < 1e-6);
+        assert_eq!(ow[106 + 6], 1.0); // 90 + 12 = 102 >= 100 (lethal under Decree!)
+
+        // Hellmoth (+1) pool slot encoding check (slot 91 + 10 = 101).
+        let mut st_hm = st;
+        st_hm.offered_bottles = [BottleKind::Hellmoth, BottleKind::Hellquila, BottleKind::Water];
+        st_hm.glasses[0].original_revealed = false;
+        st_hm.glasses[1].original_revealed = false;
+        st_hm.glasses[2].original_revealed = false;
+        let mut ohm = [0.0f32; OBS_DIM];
+        encode_observation(&st_hm, &cfg, &mut ohm);
+        assert!((ohm[101] - 1.0 / 3.0).abs() < 1e-6);
 
         // Zero-leakage check: swapping hidden identity of G2 between Water and Hellquila
         // while keeping U_pool and public state identical must produce bit-identical obs!

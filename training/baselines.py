@@ -1,4 +1,4 @@
-"""Baseline policies for PGST (strictly public 134-dim observation & 48-dim action mask)."""
+"""Baseline policies for PGST (strictly public 135-dim observation & 48-dim action mask)."""
 
 from __future__ import annotations
 
@@ -47,15 +47,15 @@ OBS_FEMME_TRICKS = slice(29, 44)
 OBS_HAND_BASE = 54       # 10 tricks * 3
 OBS_LIVER_CUR = 85       # liver_current_reduce / 20
 OBS_BAD_BUZZ_CUR = 88    # bad_buzz_current_add / 20
-OBS_POOL_COUNTS = slice(91, 102)
-OBS_POOL_AVG = 102       # avg_base_abv / 20
-OBS_POOL_MIN = 103       # min_base_abv / 20
-OBS_POOL_MAX = 104       # max_base_abv / 20
-OBS_GLASS_BASE = 105     # 3 glasses * 8
-OBS_ROUND_PROGRESS = 130 # round / total_rounds
-OBS_ROUND_TRANSITION = 131
-OBS_LIVES_NORM = 132
-OBS_SHOWDOWN_ENABLED = 133
+OBS_POOL_COUNTS = slice(91, 103)
+OBS_POOL_AVG = 103       # avg_base_abv / 20
+OBS_POOL_MIN = 104       # min_base_abv / 20
+OBS_POOL_MAX = 105       # max_base_abv / 20
+OBS_GLASS_BASE = 106     # 3 glasses * 8
+OBS_ROUND_PROGRESS = 131 # round / total_rounds
+OBS_ROUND_TRANSITION = 132
+OBS_LIVES_NORM = 133
+OBS_SHOWDOWN_ENABLED = 134
 
 # Femme trick indices matching `shottrick_core::FemmeTrick`
 FT_DOUBLE = 0

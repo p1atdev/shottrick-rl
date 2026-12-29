@@ -758,6 +758,7 @@ body {
   const BOTTLE_COLORS = {
     Water: "#38bdf8",
     HellSpirytus: "#ef4444",
+    Hellmoth: "#2dd4bf",
     Astaquila: "#f59e0b",
     Hellquila: "#f97316",
     Belphemide: "#a855f7",

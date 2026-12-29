@@ -1,20 +1,20 @@
-//! Fixed-size (`OBS_DIM = 134`) Markov observation encoder with exact Bayesian posteriors.
+//! Fixed-size (`OBS_DIM = 135`) Markov observation encoder with exact Bayesian posteriors.
 
 use shottrick_core::{
     BottleKind, FemmeTrick, GameConfig, GameState, NUM_BOTTLES, NUM_GLASSES, Phase, TrickKind,
     base_abv_for, effective_abv_for_slot, effective_trick_level, unrevealed_pool,
 };
 
-pub const OBS_DIM: usize = 134;
+pub const OBS_DIM: usize = 135;
 
-/// Encode `state` into a fixed-length `f32` vector of length `OBS_DIM` (`134`).
+/// Encode `state` into a fixed-length `f32` vector of length `OBS_DIM` (`135`).
 /// Guaranteed zero heap allocation and strictly finite (`!is_nan() && !is_infinite()`) outputs.
 pub fn encode_observation(state: &GameState, cfg: &GameConfig, out: &mut [f32; OBS_DIM]) {
     out.fill(0.0);
 
     let obs_phase = state.observable_phase();
 
-    // Block 1 (0..7): Core Battle Phase One-Hot (`RoundTransition` encoded in Block 10 slot 131; `Terminal` => all 0)
+    // Block 1 (0..7): Core Battle Phase One-Hot (`RoundTransition` encoded in Block 10 slot 132; `Terminal` => all 0)
     if (obs_phase.index()) < 7 {
         out[obs_phase.index()] = 1.0;
     }
@@ -109,7 +109,7 @@ pub fn encode_observation(state: &GameState, cfg: &GameConfig, out: &mut [f32; O
 
     let include_bayes = cfg.observation.include_bayesian_features;
 
-    // Block 8 (91..105): Candidate bottle distribution (zeroed in FemmeTrickDecision, DiscardExcess, Terminal — M2)
+    // Block 8 (91..106): Candidate bottle distribution (12 bottles + 3 ABV summary stats; zeroed in FemmeTrickDecision, DiscardExcess, RoundTransition, Terminal — M2)
     let pool = if include_bayes {
         unrevealed_pool(state)
     } else {
@@ -140,13 +140,13 @@ pub fn encode_observation(state: &GameState, cfg: &GameConfig, out: &mut [f32; O
             }
         }
         if pool_n > 0 {
-            out[102] = ((sum_abv as f32) / (pool_n as f32)) / 20.0;
-            out[103] = (min_abv as f32) / 20.0;
-            out[104] = (max_abv as f32) / 20.0;
+            out[103] = ((sum_abv as f32) / (pool_n as f32)) / 20.0;
+            out[104] = (min_abv as f32) / 20.0;
+            out[105] = (max_abv as f32) / 20.0;
         }
     }
 
-    // Block 9 (105..129): Per-glass slot features (3 x 8)
+    // Block 9 (106..130): Per-glass slot features (3 x 8)
     // Zeroed when no active glasses exist (FemmeTrickDecision, BottleDecision, DiscardExcess, Terminal — M2).
     if matches!(
         obs_phase,
@@ -162,7 +162,7 @@ pub fn encode_observation(state: &GameState, cfg: &GameConfig, out: &mut [f32; O
 
         for g in 0..NUM_GLASSES {
             let slot = state.glasses[g];
-            let base = 105 + g * 8;
+            let base = 106 + g * 8;
             // M2: 0.0 = unrevealed, 0.5 = privately revealed via Check, 1.0 = publicly revealed via Heaven & Hell.
             out[base] = if slot.publicly_revealed {
                 1.0
@@ -252,18 +252,18 @@ pub fn encode_observation(state: &GameState, cfg: &GameConfig, out: &mut [f32; O
         }
     }
 
-    // Block 10 (129..134): Config & 99 Showdowns progression summary
+    // Block 10 (130..135): Config & 99 Showdowns progression summary
     let avg_skill = cfg.tricks.heaven_hell_skill_prob.iter().sum::<f32>() * 0.25;
-    out[129] = avg_skill;
-    out[131] = if obs_phase == Phase::RoundTransition {
+    out[130] = avg_skill;
+    out[132] = if obs_phase == Phase::RoundTransition {
         1.0
     } else {
         0.0
     };
     if cfg.showdown.enabled {
-        out[130] = (state.round as f32) / (cfg.showdown.total_rounds.max(1) as f32);
-        out[132] = (state.lives as f32) / (cfg.showdown.initial_lives.max(1) as f32);
-        out[133] = 1.0;
+        out[131] = (state.round as f32) / (cfg.showdown.total_rounds.max(1) as f32);
+        out[133] = (state.lives as f32) / (cfg.showdown.initial_lives.max(1) as f32);
+        out[134] = 1.0;
     }
 }
 

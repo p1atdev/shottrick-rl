@@ -121,7 +121,7 @@ def test_replay_and_strategy_analyzer_including_ppo_and_stateful_hooks(tmp_path:
     st = analyze_strategy(loaded, preset="stage1_basic", num_episodes=16, num_envs=8, seed=11)
     assert sum(st.values()) > 0.0
 
-    # Verify seamless zero-padded upgrade from legacy Phase 4 (131, 45) MLP checkpoint (no `arch_type` key)
+    # Verify seamless zero-padded upgrade from legacy Phase 4 (131, 45) MLP & (134, 48) MLP/DeepSets
     import torch
     from training import MaskedActorCritic
 
@@ -139,7 +139,25 @@ def test_replay_and_strategy_analyzer_including_ppo_and_stateful_hooks(tmp_path:
     leg_rep = replay_episode(leg_pol, preset="stage3_full_battle", seed=200_000)
     assert leg_rep[-1].startswith("=== END |")
 
-    # Verify RoundTransition observation invariants (obs[0:7]==0, obs[91:129]==0, obs[131]==1)
+    leg134_model = MaskedActorCritic(obs_dim=134, num_actions=48, hidden_dim=32, num_blocks=1)
+    legacy134_path = tmp_path / "legacy_134_48.pt"
+    torch.save(
+        {
+            "arch": {
+                "arch_type": "mlp",
+                "obs_dim": 134,
+                "num_actions": 48,
+                "hidden_dim": 32,
+                "num_blocks": 1,
+            },
+            "model_state_dict": leg134_model.state_dict(),
+        },
+        legacy134_path,
+    )
+    leg134_pol = load_policy(str(legacy134_path), device="cpu")
+    assert leg134_pol.model.obs_dim == OBS_DIM and leg134_pol.model.num_actions == NUM_ACTIONS
+
+    # Verify RoundTransition observation invariants (obs[0:7]==0, obs[91:130]==0, obs[132]==1)
     base_toml = Path("specs/default_config.toml").read_text(encoding="utf-8")
     rt_toml = base_toml.replace("auto_skip_trivial_phases = true", "auto_skip_trivial_phases = false")
     env_rt = ShotTrickVecEnv(num_envs=1, seed=1, preset="stage4_99_showdowns", config_toml=rt_toml)
@@ -147,8 +165,8 @@ def test_replay_and_strategy_analyzer_including_ppo_and_stateful_hooks(tmp_path:
     buf.observe(env_rt)
     assert buf.obs.shape == (1, OBS_DIM)
     assert buf.action_masks.shape == (1, NUM_ACTIONS)
-    assert buf.obs[0, 133] == 1.0  # showdown_enabled
-    assert buf.obs[0, 132] == 1.0  # initial_lives full
+    assert buf.obs[0, 134] == 1.0  # showdown_enabled
+    assert buf.obs[0, 133] == 1.0  # initial_lives full
 
     # Structured inspect_slot + HTML replay exporter round-trip (baseline & PPO)
     snap = env_rt.inspect_slot(0)

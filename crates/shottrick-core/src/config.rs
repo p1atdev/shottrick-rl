@@ -64,6 +64,8 @@ pub struct MatchRulesConfig {
     pub brain_fog_affects_pukey_kiss: bool,
     pub pukey_kiss_wipe_after_draw: bool,
     pub pukey_kiss_clears_passives: bool,
+    #[serde(default = "default_true")]
+    pub pukey_kiss_ends_trick_phase: bool,
     pub resetting_shot_requires_other_card: bool,
     pub auto_skip_trivial_phases: bool,
 }
@@ -287,6 +289,7 @@ struct MatchRulesOverride {
     brain_fog_affects_pukey_kiss: Option<bool>,
     pukey_kiss_wipe_after_draw: Option<bool>,
     pukey_kiss_clears_passives: Option<bool>,
+    pukey_kiss_ends_trick_phase: Option<bool>,
     resetting_shot_requires_other_card: Option<bool>,
     auto_skip_trivial_phases: Option<bool>,
 }
@@ -530,6 +533,7 @@ impl GameConfig {
             set_opt!(brain_fog_affects_pukey_kiss);
             set_opt!(pukey_kiss_wipe_after_draw);
             set_opt!(pukey_kiss_clears_passives);
+            set_opt!(pukey_kiss_ends_trick_phase);
             set_opt!(resetting_shot_requires_other_card);
             set_opt!(auto_skip_trivial_phases);
         }

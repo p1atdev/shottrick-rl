@@ -396,22 +396,19 @@ class ComboHeuristicPolicy:
                         break
 
             # Break-glass emergency under TrickTax: don't burn last coins on non-saving tricks if Breakthrough saves us
-            need_breakthrough = (not kiss_active) and (max(safe) < 0.6)
+            can_kiss_combo = kiss_active or (m[ACT_PUKEY_KISS] and max(abv) >= 5.0 - 1e-4)
+            need_breakthrough = (not can_kiss_combo) and (max(safe) < 0.6)
             if check_act is not None and not (trick_tax and need_breakthrough and m[ACT_BREAKTHROUGH]):
                 candidate = check_act
 
-            # 2. PukeyKiss when legal & positive drink exists (still damages Femme even under Decree!)
-            elif m[ACT_PUKEY_KISS] and max(abv) >= 5.0 - 1e-4:
-                candidate = ACT_PUKEY_KISS
-
-            # 3. CoolOff if player is in lethal danger and cannot PukeyKiss
-            elif m[ACT_COOL_OFF] and not kiss_active and (
+            # 2. CoolOff if player is in lethal danger and cannot PukeyKiss
+            elif m[ACT_COOL_OFF] and not can_kiss_combo and (
                 (max(safe) < 0.5 and p_limit > 3)
                 or (max(safe) < 0.75 and p_limit >= 12)
             ):
                 candidate = ACT_COOL_OFF
 
-            # 4. Breakthrough immediately if TrickTax might starve us or no safe glass exists and we won't combo
+            # 3. Breakthrough immediately if TrickTax might starve us or no safe glass exists and we won't combo
             elif need_breakthrough and m[ACT_BREAKTHROUGH] and trick_tax:
                 candidate = ACT_BREAKTHROUGH
 
@@ -419,12 +416,12 @@ class ComboHeuristicPolicy:
                 safe_g = max(range(3), key=lambda g: (safe[g], -abv[g]))
                 others = [g for g in range(3) if g != safe_g]
 
-                # 5. Doping before drinking (only when NOT about to Breakthrough -> 0 drinks!)
-                if m[ACT_DOPING] and not kiss_active and (max(safe) >= 0.6 or not m[ACT_BREAKTHROUGH]):
+                # 4. Doping before drinking (only when NOT about to Breakthrough -> 0 drinks!)
+                if m[ACT_DOPING] and not can_kiss_combo and (max(safe) >= 0.6 or not m[ACT_BREAKTHROUGH]):
                     candidate = ACT_DOPING
 
-                # 6. Heaven & Hell
-                elif max(safe) < 0.75 and not kiss_active and m[ACT_HH_WATER_BASE + max(range(3), key=lambda g: abv[g])]:
+                # 5. Heaven & Hell
+                elif max(safe) < 0.75 and not can_kiss_combo and m[ACT_HH_WATER_BASE + max(range(3), key=lambda g: abv[g])]:
                     target = max(range(3), key=lambda g: abv[g])
                     candidate = ACT_HH_WATER_BASE + target
                 elif not decree and (
@@ -441,9 +438,9 @@ class ComboHeuristicPolicy:
                     # Under Decree, Water(-3) deals +3 damage to Femme!
                     candidate = ACT_HH_WATER_BASE + strong_other
 
-                # 7. Demon's Blessing: buff highest-ABV glass for Femme (or PukeyKiss transfer),
-                #    or bless Water(-3) under Decree / when healing helps, skipping ±99-capped glasses.
-                elif kiss_active and (
+                # 6. Demon's Blessing: buff highest-ABV glass for Femme (or BEFORE PukeyKiss transfer,
+                #    since PukeyKiss immediately transitions to PickOneGlass), or bless Water(-3) under Decree.
+                elif can_kiss_combo and not trick_tax and (
                     kiss_cands := [
                         g
                         for g in range(3)
@@ -482,6 +479,10 @@ class ComboHeuristicPolicy:
                     # Under Decree, blessed Water deals large positive damage to Femme!
                     w_target = min(water_cands, key=lambda g: abv[g])
                     candidate = ACT_BLESSING_BASE + w_target
+
+                # 7. PukeyKiss (phase-advancing: transitions immediately to PickOneGlass after buffs!)
+                elif m[ACT_PUKEY_KISS] and max(abv) >= 5.0 - 1e-4:
+                    candidate = ACT_PUKEY_KISS
 
                 # 8. Bell of Confusion
                 elif m[ACT_BELL] and (safe[safe_g] >= 0.75 or kiss_active) and (

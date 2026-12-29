@@ -40,6 +40,7 @@ heaven_hell_resets_blessing = true    # [Verified] Heaven & Hell replaces the wh
 brain_fog_affects_pukey_kiss = true   # [Verified] Brain Fog raises Pukey Kiss req (+20), blocking activation
 pukey_kiss_wipe_after_draw = true     # [Verified] No normal draw kept after Pukey Kiss
 pukey_kiss_clears_passives = false    # [Verify]
+pukey_kiss_ends_trick_phase = true    # [Verified] Immediately transitions to PickOneGlass (Gamerch wiki)
 resetting_shot_requires_other_card = false # [Verified] Can be played solo (consumes itself)
 auto_skip_trivial_phases = true       # RL efficiency flag
 
@@ -81,7 +82,7 @@ hell_spirytus = 9
 # Order: hellquila, belphemide, sata_vodka, mamontlow, belzebabon, luciferbuxan, leviavitt, asmolet, water, hell_spirytus
 drink_weights = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0]
 allow_duplicate_bottles = true        # [Verified] Duplicates can appear among the 3 offered bottles
-hell_spirytus_draws_card = false      # [Verify]
+hell_spirytus_draws_card = true       # [Verified] Draws Check/TwoHand/CoolOff (same as Hellquila)
 
 [tricks]
 # Max unlocked level per trick (0 = locked, 1..4 = Lv1..LvMAX)
@@ -106,15 +107,15 @@ two_hand_halve_prob      = [0.0, 0.10, 0.25, 0.50] # [Verified]
 cool_off_intox_reduce    = [8, 8, 8, 10]           # [Verified]
 cool_off_limit_reduce    = [3, 2, 1, 1]            # [Verified]
 blessing_multiplier      = [2, 3, 4, 5]            # [Verified]
-bell_success_prob        = [0.50, 0.70, 0.85, 1.0] # Lv1,2,4 [Verified], Lv3 [Verify]
+bell_success_prob        = [0.50, 0.70, 0.90, 1.0] # [Verified] Fail prob 50%/30%/10%/0% (Gamerch wiki)
 breakthrough_check_prob  = [0.0, 0.50, 1.0, 1.0]   # [Verified]
 breakthrough_check_count = [0, 1, 1, 2]            # [Verified]
 doping_liver_reduce      = [1, 2, 3, 4]            # [Verified]
 doping_liver_turns       = 2                       # [Verified]
 heaven_hell_skill_prob   = [0.55, 0.75, 0.90, 0.98]# [Configurable] Player timing skill per Lv
 pukey_kiss_kept_checks   = [0, 1, 2, 3]            # [Verified]
-resetting_check_prob     = [0.0, 0.30, 0.60, 1.0]  # [Verify]
-bad_buzz_delta           = 2                       # [Verified] +2 per Bad Buzz card
+resetting_check_prob     = [0.0, 0.25, 0.50, 1.0]  # [Verified] 0%/25%/50%/100% (Gamerch wiki)
+bad_buzz_delta           = 1                       # [Verified] Fixed +1 per Bad Buzz card (Gamerch wiki)
 bad_buzz_turns           = 2                       # [Verified] 2 turns (0 = permanent until end of match)
 brain_fog_req_add        = 20                      # [Verified]
 

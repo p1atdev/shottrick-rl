@@ -214,7 +214,8 @@ pub fn action_mask(state: &GameState, cfg: &GameConfig) -> [bool; NUM_ACTIONS] {
             if under_cap && can_activate_trick(state, cfg, TrickKind::Doping) {
                 mask[Action::PlayDoping.to_id()] = true;
             }
-            if under_cap
+            let kiss_allowed_cap = cfg.match_rules.pukey_kiss_ends_trick_phase || under_cap;
+            if kiss_allowed_cap
                 && state.pukey_kiss_active_lv == 0
                 && can_activate_trick(state, cfg, TrickKind::PukeyKiss)
             {
@@ -390,7 +391,9 @@ pub fn step(
     let prev_turn = state.turn;
     let mut coin_delta = 0i32;
     let mut reward = 0.0f32;
-    if action.is_optional_non_advancing() {
+    let is_optional = action.is_optional_non_advancing()
+        && !(action == Action::PlayPukeyKiss && cfg.match_rules.pukey_kiss_ends_trick_phase);
+    if is_optional {
         reward += cfg.rewards.optional_action_penalty;
     }
 
@@ -617,6 +620,9 @@ fn apply_action_inner(
         Action::PlayPukeyKiss => {
             let lv = consume_trick(state, cfg, TrickKind::PukeyKiss, coin_delta);
             state.pukey_kiss_active_lv = lv;
+            if cfg.match_rules.pukey_kiss_ends_trick_phase {
+                state.phase = Phase::PickOneGlass;
+            }
         }
         Action::PlayResettingShot => {
             let lv = consume_trick(state, cfg, TrickKind::ResettingShot, coin_delta);
@@ -932,7 +938,7 @@ fn resolve_drinking(
         let satisfied = if player_picks.is_empty() {
             cfg.match_rules.femme_blessing_breakthrough_exempt
         } else {
-            player_cmp_abv < femme_cmp_abv
+            player_cmp_abv > femme_cmp_abv
         };
         if !satisfied {
             state.player_limit =
@@ -1481,12 +1487,18 @@ fn draw_trick_for_bottle(
         BottleKind::Water | BottleKind::Astaquila => None,
         BottleKind::HellSpirytus => {
             if cfg.drinks.hell_spirytus_draws_card {
-                let unlocked = unlocked_tricks(cfg);
-                if unlocked.is_empty() {
-                    None
-                } else {
-                    Some(unlocked[state.rng.gen_range_usize(unlocked.len())])
+                let mut choices = [TrickKind::Check; 3];
+                let mut n = 0usize;
+                for t in [TrickKind::Check, TrickKind::TwoHand, TrickKind::CoolOff] {
+                    if cfg.tricks.unlocked_max_levels[t.index()] > 0 {
+                        choices[n] = t;
+                        n += 1;
+                    }
                 }
+                if n == 0 {
+                    return None;
+                }
+                return Some(choices[state.rng.gen_range_usize(n)]);
             } else {
                 None
             }

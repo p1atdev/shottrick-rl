@@ -463,6 +463,7 @@ mod tests {
         cfg.match_rules.auto_skip_trivial_phases = false;
         cfg.tricks.two_hand_halve_prob = [0.0; 4];
 
+        // Default: PukeyKiss immediately transitions to PickOneGlass (Gamerch wiki verified).
         let mut st = reset(&cfg, 5);
         st.phase = Phase::TrickPhase;
         st.player_limit = 4; // Test low limit floor: max(1, 4 - 4) = 1
@@ -480,18 +481,31 @@ mod tests {
         st.glasses[1].current_bottle = BottleKind::HellSpirytus; // +9 (transfers to Femme)
         st.glasses[2].current_bottle = BottleKind::Belphemide; // +1 (Femme drinks)
 
-        // Play PukeyKiss once; second copy must be masked off in same turn.
-        step(&mut st, &cfg, Action::PlayPukeyKiss).unwrap();
+        let mut st_legacy = st;
+        let pk_res = step(&mut st, &cfg, Action::PlayPukeyKiss).unwrap();
         assert_eq!(st.pukey_kiss_active_lv, 4);
-        assert!(!action_mask(&st, &cfg)[Action::PlayPukeyKiss.to_id()]);
-
-        step(&mut st, &cfg, Action::PlayTwoHand).unwrap();
-        step(&mut st, &cfg, Action::PickTwoGlasses(0)).unwrap(); // glasses 0 (-3) + 1 (+9)
-        assert_eq!(st.player_intox, 26); // 29 - 3
-        assert_eq!(st.femme_intox, 20); // 10 + 1 + 9 transferred
-        // Wipe after draw leaves exactly Lv4 kept Checks (3)
+        assert_eq!(st.phase, Phase::PickOneGlass);
+        assert_eq!(pk_res.reward, 0.0); // phase-advancing, no optional penalty
+        step(&mut st, &cfg, Action::PickGlass(1)).unwrap(); // player picks +9 -> transfers to Femme
+        assert_eq!(st.player_intox, 29);
+        assert_eq!(st.last_turn_summary.kiss_transfer, 9);
         assert_eq!(st.active_hand[TrickKind::Check.index()], 3);
         assert_eq!(st.total_active_hand(), 3);
+
+        // Legacy mode (pukey_kiss_ends_trick_phase = false): allows combining with TwoHand.
+        cfg.match_rules.pukey_kiss_ends_trick_phase = false;
+        step(&mut st_legacy, &cfg, Action::PlayPukeyKiss).unwrap();
+        assert_eq!(st_legacy.pukey_kiss_active_lv, 4);
+        assert_eq!(st_legacy.phase, Phase::TrickPhase);
+        assert!(!action_mask(&st_legacy, &cfg)[Action::PlayPukeyKiss.to_id()]);
+
+        step(&mut st_legacy, &cfg, Action::PlayTwoHand).unwrap();
+        step(&mut st_legacy, &cfg, Action::PickTwoGlasses(0)).unwrap(); // glasses 0 (-3) + 1 (+9)
+        assert_eq!(st_legacy.player_intox, 26); // 29 - 3
+        assert_eq!(st_legacy.femme_intox, 20); // 10 + 1 + 9 transferred
+        // Wipe after draw leaves exactly Lv4 kept Checks (3)
+        assert_eq!(st_legacy.active_hand[TrickKind::Check.index()], 3);
+        assert_eq!(st_legacy.total_active_hand(), 3);
     }
 
     #[test]
@@ -980,9 +994,9 @@ mod tests {
             -3
         );
 
-        // 4. PukeyKiss + PickGlass(0) transfers exactly +99 (not +297).
+        // 4. PukeyKiss (immediately transitions to PickOneGlass) + PickGlass(0) transfers +99.
         step(&mut st, &cfg, Action::PlayPukeyKiss).unwrap();
-        step(&mut st, &cfg, Action::EndTrickPhase).unwrap();
+        assert_eq!(st.phase, Phase::PickOneGlass);
         step(&mut st, &cfg, Action::PickGlass(0)).unwrap();
         assert_eq!(st.last_turn_summary.kiss_transfer, 99);
 
@@ -1150,9 +1164,55 @@ mod tests {
             assert_eq!(st_ai.last_turn_summary.femme_glass_indices[0], 1);
             assert_eq!(st_ai.last_turn_summary.femme_delta, 9);
             assert_eq!(st_ai.last_turn_summary.player_delta, 15);
-            // Player drank +15 > Femme +9 -> triggers FemmeBlessing -10 penalty (50 -> 40)
-            // because Triple does not apply to Femme's Heaven & Hell replacement glass!
-            assert_eq!(st_ai.player_limit, 40);
+            // Player drank +15 > Femme +9 -> satisfies FemmeBlessing ("drink stronger than Femme"),
+            // so NO -10 penalty!
+            assert_eq!(st_ai.player_limit, 50);
+            assert!(!st_ai.last_turn_summary.femme_blessing_penalized);
+
+            // Conversely, if player drinks replaced HellSpirytus (+9) while Femme drinks initial
+            // Triple Hellquila (+15), player (+9) < Femme (+15) -> triggers -10 penalty (50 -> 40)!
+            let mut st_pen = reset(&ai_cfg, 129);
+            st_pen.phase = Phase::PickOneGlass;
+            st_pen.player_limit = 50;
+            st_pen.femme_limit = 100;
+            st_pen.active_femme_tricks = FemmeTrickSet::EMPTY;
+            st_pen.active_femme_tricks.insert(FemmeTrick::Triple);
+            st_pen.active_femme_tricks.insert(FemmeTrick::FemmeBlessing);
+            st_pen.offered_bottles = [BottleKind::Hellquila; 3];
+            st_pen.glasses = [
+                GlassSlot {
+                    original_bottle: BottleKind::Hellquila,
+                    original_revealed: true,
+                    current_bottle: BottleKind::HellSpirytus,
+                    current_revealed: true,
+                    publicly_revealed: true,
+                    blessing_mult: 1,
+                    rule_mult_applies: false, // +9
+                },
+                GlassSlot {
+                    original_bottle: BottleKind::Hellquila,
+                    original_revealed: true,
+                    current_bottle: BottleKind::Hellquila,
+                    current_revealed: true,
+                    publicly_revealed: true,
+                    blessing_mult: 1,
+                    rule_mult_applies: true, // +15
+                },
+                GlassSlot {
+                    original_bottle: BottleKind::Hellquila,
+                    original_revealed: true,
+                    current_bottle: BottleKind::Hellquila,
+                    current_revealed: true,
+                    publicly_revealed: true,
+                    blessing_mult: 1,
+                    rule_mult_applies: true, // +15
+                },
+            ];
+            step(&mut st_pen, &ai_cfg, Action::PickGlass(0)).unwrap();
+            assert_eq!(st_pen.last_turn_summary.player_delta, 9);
+            assert_eq!(st_pen.last_turn_summary.femme_delta, 15);
+            assert_eq!(st_pen.player_limit, 40);
+            assert!(st_pen.last_turn_summary.femme_blessing_penalized);
         }
 
         // Decree + Triple + Heaven & Hell Water: Femme takes +3 (not +9).
@@ -1203,6 +1263,7 @@ mod tests {
         let mut cfg = GameConfig::default();
         assert!(cfg.match_rules.water_blessable);
         assert!(!cfg.match_rules.decree_affects_pukey_kiss);
+        assert!(cfg.match_rules.pukey_kiss_ends_trick_phase);
         assert!(!cfg.match_rules.resetting_shot_requires_other_card);
         assert!(cfg.economy.free_bottle_changes_reset_each_turn);
         assert_eq!(cfg.economy.bottle_change_cost, 20);
@@ -1210,7 +1271,10 @@ mod tests {
         assert_eq!(cfg.economy.femme_trick_change_cost, 200);
         assert_eq!(cfg.economy.trick_tax_cost, 100);
         assert_eq!(cfg.economy.discard_coin_reward, 20);
-        assert_eq!(cfg.tricks.bad_buzz_delta, 2);
+        assert!(cfg.drinks.hell_spirytus_draws_card);
+        assert_eq!(cfg.tricks.bell_success_prob, [0.50, 0.70, 0.90, 1.0]);
+        assert_eq!(cfg.tricks.resetting_check_prob, [0.0, 0.25, 0.50, 1.0]);
+        assert_eq!(cfg.tricks.bad_buzz_delta, 1);
 
         cfg.match_rules.auto_skip_trivial_phases = false;
         cfg.femme.tricks_enabled = false;
@@ -1311,12 +1375,54 @@ mod tests {
             },
         ];
         step(&mut st_pk, &cfg, Action::PlayPukeyKiss).unwrap();
-        step(&mut st_pk, &cfg, Action::EndTrickPhase).unwrap();
+        assert_eq!(st_pk.phase, Phase::PickOneGlass);
         step(&mut st_pk, &cfg, Action::PickGlass(0)).unwrap();
         assert_eq!(st_pk.last_turn_summary.kiss_transfer, 18);
         // Femme took -1 (Belphemide under Decree) + 18 (Pukey Kiss unaffected by Decree) = +17!
         assert_eq!(st_pk.last_turn_summary.femme_delta, 17);
         assert_eq!(st_pk.femme_intox, 27);
+
+        // 2b. HellSpirytus draws from {Check, TwoHand, CoolOff} (same pool as Hellquila).
+        let mut st_hs = reset(&cfg, 305);
+        st_hs.phase = Phase::PickOneGlass;
+        st_hs.player_limit = 50;
+        st_hs.femme_limit = 100;
+        st_hs.active_hand = [0; NUM_TRICKS];
+        st_hs.glasses = [
+            GlassSlot {
+                original_bottle: BottleKind::HellSpirytus,
+                original_revealed: true,
+                current_bottle: BottleKind::HellSpirytus,
+                current_revealed: true,
+                publicly_revealed: true,
+                blessing_mult: 1,
+                rule_mult_applies: false,
+            },
+            GlassSlot {
+                original_bottle: BottleKind::Water,
+                original_revealed: true,
+                current_bottle: BottleKind::Water,
+                current_revealed: true,
+                publicly_revealed: true,
+                blessing_mult: 1,
+                rule_mult_applies: false,
+            },
+            GlassSlot {
+                original_bottle: BottleKind::Water,
+                original_revealed: true,
+                current_bottle: BottleKind::Water,
+                current_revealed: true,
+                publicly_revealed: true,
+                blessing_mult: 1,
+                rule_mult_applies: false,
+            },
+        ];
+        step(&mut st_hs, &cfg, Action::PickGlass(0)).unwrap();
+        assert_eq!(st_hs.total_active_hand(), 1);
+        let basic_draws = st_hs.active_hand[TrickKind::Check.index()]
+            + st_hs.active_hand[TrickKind::TwoHand.index()]
+            + st_hs.active_hand[TrickKind::CoolOff.index()];
+        assert_eq!(basic_draws, 1);
 
         // 3. Resetting Shot is legal solo and consumes itself cleanly.
         let mut st_rs = reset(&cfg, 303);

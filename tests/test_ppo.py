@@ -12,6 +12,8 @@ from shottrick import NUM_ACTIONS, OBS_DIM
 from training import (
     DeepSetsActorCritic,
     MaskedActorCritic,
+    ModernEntityTransformerActorCritic,
+    ModernEntityTransformerBlock,
     PPOConfig,
     PPOPolicy,
     build_model,
@@ -485,3 +487,161 @@ def test_deepsets_permutation_equivariance_and_training(tmp_path: Path):
             save_dir=str(tmp_path / "ds_bf16_resume"),
         )
     )
+
+
+def test_modern_entity_transformer_equivariance_and_training(tmp_path: Path):
+    import warnings
+
+    assert "modern_entity_transformer" in registered_model_types()
+    with pytest.raises(ValueError):
+        register_model("modern_entity_transformer", lambda **kw: ModernEntityTransformerActorCritic(**kw))
+
+    # Default build_model (hidden_dim=256) and v2-M (hidden_dim=192) must work out-of-the-box
+    default_m = build_model("modern_entity_transformer")
+    assert isinstance(default_m, ModernEntityTransformerActorCritic)
+    assert (default_m.hidden_dim, default_m.num_heads, default_m.ffn_dim) == (256, 8, 320)
+    m_192 = build_model("modern_entity_transformer", hidden_dim=192, num_blocks=3)
+    assert isinstance(m_192, ModernEntityTransformerActorCritic)
+    assert (m_192.num_heads, m_192.ffn_dim) == (6, 256)
+    assert isinstance(m_192.blocks[0], ModernEntityTransformerBlock)
+
+    torch.manual_seed(0)
+    model = build_model(
+        "modern_entity_transformer",
+        hidden_dim=64,
+        num_blocks=2,
+    )
+    assert isinstance(model, ModernEntityTransformerActorCritic)
+    assert (model.num_heads, model.ffn_dim) == (2, 64)
+    model.eval()
+
+    obs = torch.randn(4, OBS_DIM)
+    with torch.no_grad():
+        base_logits, base_val = model(obs)
+
+    pair_to_idx = {(0, 1): 0, (0, 2): 1, (1, 2): 2}
+    single_glass_bases = (5, 8, 11, 14, 24, 30)
+    for perm in (
+        (0, 1, 2),
+        (0, 2, 1),
+        (1, 0, 2),
+        (1, 2, 0),
+        (2, 0, 1),
+        (2, 1, 0),
+    ):
+        obs_p = obs.clone()
+        for new_g, old_g in enumerate(perm):
+            obs_p[:, 106 + new_g * 8 : 106 + (new_g + 1) * 8] = obs[
+                :, 106 + old_g * 8 : 106 + (old_g + 1) * 8
+            ]
+        with torch.no_grad():
+            p_logits, p_val = model(obs_p)
+
+        torch.testing.assert_close(p_val, base_val, atol=1e-5, rtol=1e-5)
+
+        expected = base_logits.clone()
+        for base in single_glass_bases:
+            for new_g, old_g in enumerate(perm):
+                expected[:, base + new_g] = base_logits[:, base + old_g]
+        for new_pair_idx, (a, b) in enumerate(((0, 1), (0, 2), (1, 2))):
+            oa, ob = perm[a], perm[b]
+            old_pair_idx = pair_to_idx[(min(oa, ob), max(oa, ob))]
+            expected[:, 27 + new_pair_idx] = base_logits[:, 27 + old_pair_idx]
+        torch.testing.assert_close(p_logits, expected, atol=1e-5, rtol=1e-5)
+
+    # Built-in smoke train_ppo (default num_heads & ffn_dim, bf16 AMP with zero RMSNorm warnings) + roundtrip
+    cfg = PPOConfig(
+        preset="stage1_basic",
+        arch_type="modern_entity_transformer",
+        total_timesteps=2048,
+        num_envs=32,
+        num_steps=32,
+        num_minibatches=4,
+        update_epochs=1,
+        hidden_dim=64,
+        num_blocks=2,
+        eval_interval_updates=1,
+        eval_episodes=16,
+        final_eval_episodes=16,
+        eval_num_envs=16,
+        device="cpu",
+        amp_dtype="bf16",
+        save_dir=str(tmp_path / "mtf_smoke"),
+    )
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        _, metrics = train_ppo(cfg)
+    rms_warns = [w for w in caught if "Mismatch dtype" in str(w.message)]
+    assert not rms_warns, f"Unexpected AMP RMSNorm dtype mismatch warnings: {rms_warns}"
+
+    ckpt = tmp_path / "mtf_smoke" / "best.pt"
+    reloaded = PPOPolicy.from_checkpoint(ckpt, device="cpu", deterministic=True)
+    assert isinstance(reloaded.model, ModernEntityTransformerActorCritic)
+    assert (reloaded.model.num_heads, reloaded.model.ffn_dim) == (2, 64)
+    re_eval = evaluate_policy(
+        reloaded, preset="stage1_basic", num_episodes=16, num_envs=16, seed=cfg.final_eval_seed
+    )
+    assert re_eval.win_rate == metrics.win_rate
+    assert re_eval.mean_return == metrics.mean_return
+
+    # resume=True restores optimizer_state_dict cleanly
+    train_ppo(
+        PPOConfig(
+            preset="stage1_basic",
+            arch_type="modern_entity_transformer",
+            total_timesteps=1024,
+            num_envs=32,
+            num_steps=32,
+            num_minibatches=4,
+            update_epochs=1,
+            hidden_dim=64,
+            num_blocks=2,
+            eval_interval_updates=1,
+            eval_episodes=8,
+            final_eval_episodes=8,
+            eval_num_envs=8,
+            device="cpu",
+            load_checkpoint=str(ckpt),
+            resume=True,
+            save_dir=str(tmp_path / "mtf_resume"),
+        )
+    )
+
+    # Mismatched num_heads or obs_dim or malformed checkpoints must raise ValueError (never KeyError/TypeError)
+    with pytest.raises(ValueError, match="arch mismatch"):
+        train_ppo(
+            PPOConfig(
+                preset="stage1_basic",
+                arch_type="modern_entity_transformer",
+                arch_kwargs={"num_heads": 4, "ffn_dim": 64},
+                total_timesteps=1024,
+                num_envs=16,
+                num_steps=32,
+                hidden_dim=64,
+                num_blocks=2,
+                load_checkpoint=str(ckpt),
+                save_dir=str(tmp_path / "mtf_bad_heads"),
+            )
+        )
+
+    raw = torch.load(ckpt, map_location="cpu", weights_only=True)
+    for bad_name, bad_payload in (
+        ("bad_dim.pt", {"arch": {**raw["arch"], "obs_dim": 134}, "model_state_dict": raw["model_state_dict"]}),
+        ("missing_core.pt", {"arch": {"arch_type": "modern_entity_transformer"}, "model_state_dict": raw["model_state_dict"]}),
+        ("missing_sd.pt", {"arch": raw["arch"]}),
+        ("not_a_dict.pt", [1, 2, 3]),
+    ):
+        bad_p = tmp_path / bad_name
+        torch.save(bad_payload, bad_p)
+        with pytest.raises(ValueError):
+            PPOPolicy.from_checkpoint(bad_p, device="cpu", deterministic=True)
+
+    # Validation guards
+    with pytest.raises(ValueError):
+        ModernEntityTransformerActorCritic(hidden_dim=1, num_blocks=1, num_heads=1)
+    with pytest.raises(ValueError):
+        ModernEntityTransformerActorCritic(hidden_dim=48, num_blocks=1, num_heads=5)
+    with pytest.raises(ValueError):
+        build_model("modern_entity_transformer", hidden_dim=48, num_blocks=1, unknown_arg=1)
+    with pytest.raises(ValueError):
+        build_model("modern_entity_transformer", hidden_dim=48, num_blocks=1, num_heads=True)

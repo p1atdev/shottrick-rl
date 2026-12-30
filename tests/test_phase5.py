@@ -121,26 +121,12 @@ def test_replay_and_strategy_analyzer_including_ppo_and_stateful_hooks(tmp_path:
     st = analyze_strategy(loaded, preset="stage1_basic", num_episodes=16, num_envs=8, seed=11)
     assert sum(st.values()) > 0.0
 
-    # Verify seamless zero-padded upgrade from legacy Phase 4 (131, 45) MLP & (134, 48) MLP/DeepSets
+    # Incompatible / legacy checkpoints (134-dim or missing arch_type) must be cleanly rejected
     import torch
     from training import MaskedActorCritic
 
-    leg_model = MaskedActorCritic(obs_dim=131, num_actions=45, hidden_dim=32, num_blocks=1)
-    legacy_path = tmp_path / "legacy_131_45.pt"
-    torch.save(
-        {
-            "arch": {"obs_dim": 131, "num_actions": 45, "hidden_dim": 32, "num_blocks": 1},
-            "model_state_dict": leg_model.state_dict(),
-        },
-        legacy_path,
-    )
-    leg_pol = load_policy(str(legacy_path), device="cpu")
-    assert leg_pol.model.obs_dim == OBS_DIM and leg_pol.model.num_actions == NUM_ACTIONS
-    leg_rep = replay_episode(leg_pol, preset="stage3_full_battle", seed=200_000)
-    assert leg_rep[-1].startswith("=== END |")
-
-    leg134_model = MaskedActorCritic(obs_dim=134, num_actions=48, hidden_dim=32, num_blocks=1)
-    legacy134_path = tmp_path / "legacy_134_48.pt"
+    old_model = MaskedActorCritic(obs_dim=134, num_actions=48, hidden_dim=32, num_blocks=1)
+    old_path = tmp_path / "incompatible_134_48.pt"
     torch.save(
         {
             "arch": {
@@ -150,12 +136,23 @@ def test_replay_and_strategy_analyzer_including_ppo_and_stateful_hooks(tmp_path:
                 "hidden_dim": 32,
                 "num_blocks": 1,
             },
-            "model_state_dict": leg134_model.state_dict(),
+            "model_state_dict": old_model.state_dict(),
         },
-        legacy134_path,
+        old_path,
     )
-    leg134_pol = load_policy(str(legacy134_path), device="cpu")
-    assert leg134_pol.model.obs_dim == OBS_DIM and leg134_pol.model.num_actions == NUM_ACTIONS
+    with pytest.raises(ValueError, match="arch mismatch"):
+        load_policy(str(old_path), device="cpu")
+
+    no_type_path = tmp_path / "legacy_missing_arch_type.pt"
+    torch.save(
+        {
+            "arch": {"obs_dim": 131, "num_actions": 45, "hidden_dim": 32, "num_blocks": 1},
+            "model_state_dict": old_model.state_dict(),
+        },
+        no_type_path,
+    )
+    with pytest.raises(ValueError, match="arch mismatch"):
+        load_policy(str(no_type_path), device="cpu")
 
     # Verify RoundTransition observation invariants (obs[0:7]==0, obs[91:130]==0, obs[132]==1)
     base_toml = Path("specs/default_config.toml").read_text(encoding="utf-8")

@@ -20,6 +20,8 @@ if TYPE_CHECKING:
     from training.ppo import (
         DeepSetsActorCritic as DeepSetsActorCritic,
         MaskedActorCritic as MaskedActorCritic,
+        ModernEntityTransformerActorCritic as ModernEntityTransformerActorCritic,
+        ModernEntityTransformerBlock as ModernEntityTransformerBlock,
         PPOConfig as PPOConfig,
         PPOPolicy as PPOPolicy,
         build_model as build_model,
@@ -39,6 +41,8 @@ __all__ = [
     "DeepSetsActorCritic",
     "EvalMetrics",
     "MaskedActorCritic",
+    "ModernEntityTransformerActorCritic",
+    "ModernEntityTransformerBlock",
     "PPOConfig",
     "PPOPolicy",
     "RandomPolicy",
@@ -74,6 +78,8 @@ def __getattr__(name: str):
     if name in (
         "DeepSetsActorCritic",
         "MaskedActorCritic",
+        "ModernEntityTransformerActorCritic",
+        "ModernEntityTransformerBlock",
         "PPOConfig",
         "PPOPolicy",
         "build_model",

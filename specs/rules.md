@@ -71,8 +71,8 @@
 |---|---|---|---|---|---|---|
 | 0 | **チェック** | `1 / 13 / 25 / 37` | グラス1つ | いいえ | 指定グラス `g` の `original_revealed = true, current_revealed = true` に設定。Lv2/3/4で `30% / 60% / 90%` の確率で他に未確認 (`!current_revealed`) なグラスがあればランダムに1つ追加確認。 | [Verified] |
 | 1 | **トゥーハンド** | `2 / 14 / 26 / 38` | なし | **はい** | `PickTwoGlasses` へ移行し2杯選んで飲む。Lv2/3/4で `10% / 25% / 50%` の確率で今回飲む正の酔い度上昇を半減（`two_hand_halve_round_up` で切捨て/切上げ設定化）。 | [Verified] |
-| 2 | **クールダウン** | `2 / 14 / 26 / 38` | なし | いいえ | 酔い度減少 / 上限恒常減少：`Lv1: -8/-3`, `Lv2: -8/-2`, `Lv3: -8/-1`, `Lv4: -10/-1`。上限 `<= 0` なら即敗北。 | [Verified] |
-| 3 | **悪魔の祝福** | `10 / 22 / 34 / 46` | グラス1つ | いいえ | 指定グラスの `blessing_mult = min(max_glass_abv, blessing_mult * mult[lv])`（`mult = [2, 3, 4, 5]`）。お水(`-3`)にも適用され（`water_blessable = true`、例: `-3 × 4 = -12`）、悪魔のお触れ時はファムの酔い度を増加させる。公開情報ベースでマスク（C1対策）。 | [Verified] |
+| 2 | **クールダウン** | `2 / 14 / 26 / 38` | なし | いいえ | 酔い度減少 / 上限恒常減少：`Lv1: -8/-3`, `Lv2: -8/-2`, `Lv3: -8/-1`, `Lv4: -10/-1`。上限 `<= 0` なら敗北（99 番勝負では恒常上限 `permanent_player_limit <= 0` ならロウソク残数に関わらず即敗北、ラウンド限定のファムの祝福による一時的な `player_limit <= 0` は `permanent_player_limit > 0` かつロウソク残数ありならロウソク消費で再戦）。 | [Verified] |
+| 3 | **悪魔の祝福** | `10 / 22 / 34 / 46` | グラス1つ | いいえ | 指定グラスの `blessing_mult = min(max_glass_abv, blessing_mult * mult[lv])`（`mult = [2, 3, 4, 5]`）。未確認グラスに使うとそのグラスの度数・酒種も判明する（`blessing_reveals_glass = true`、`current_revealed = true`、未入替なら `original_revealed = true`）。お水(`-3`)にも適用され（`water_blessable = true`、例: `-3 × 4 = -12`）、悪魔のお触れ時はファムの酔い度を増加させる。公開情報ベースでマスク（C1対策）。 | [Verified] |
 | 4 | **錯乱の鐘** | `10 / 22 / 34 / 46` | なし | **はい** | `bell_played_lv = lv` を記録して `PickOneGlass` へ移行。グラス選択後（`bell_resolve_before_pick = false` デフォルト：RNGリーク防止）に成功率 `[0.50, 0.70, 0.90, 1.00]`（失敗率 50%/30%/10%/0%）で判定し、成功ならファムが残り2杯すべてを飲む。 | [Verified] |
 | 5 | **ブレイクスルー** | `2 / 14 / 26 / 38` | なし | **はい** | `breakthrough_played_lv = lv` を記録して `SmashGlass` へ移行。1杯割って自分は飲まない（ファムは残り2杯から1杯飲む）。Lv2: 50%で+1、Lv3: 確定+1、Lv4: 確定+2 枚の `チェック` をターン終了時にドロー。 | [Verified] |
 | 6 | **ドーピング** | `1 / 13 / 25 / 37` | なし | いいえ | 使用時の発動 `lv` を `doping_pending_by_lv[lv - 1] += 1` として記録（同ターンにクールダウンしても使用時Lvを保持）。ターン終了時、各 `lv` について `player_drinks_this_turn * doping_pending_by_lv[lv - 1]` 枚の `悪魔の肝臓(lv)` を獲得。 | [Verified] |
@@ -153,6 +153,7 @@ drink_abv = if cap_abv_after_rule_mult {
   - `S_p` が空（`ブレイクスルー` 使用時）は、`femme_blessing_breakthrough_exempt`（デフォルト `false` = 「ファムより強い酒を飲めていない」ため `-10` 適用 [Verified]）に従う。
   - 通常・トゥーハンド時は **`player_cmp > femme_cmp`**（「ファムより強いお酒を飲む」）を満たさない場合に `player_limit = max(0, player_limit - femme_blessing_limit_penalty)`（同度数でも `-10` 適用 [Verified]）。
 - 適用順序: ファムの致死判定と **同時**（ファムが致死かつプレイヤーも `-10` で致死なら `Draw`；設定 `femme_lethal_before_blessing_penalty = false` [Verified]）。
+- 連戦（99 番勝負）での持ち越し: ファムの祝福による `-10` 上限低下は **そのラウンド限定** であり、次ラウンド開始時（およびロウソク消費リトライ時）に元へ戻る（`reset_femme_blessing_limit_each_round = true` [Verified]）。次ラウンド以降へ恒久的に引き継がれるのは `クールダウン` による上限低下のみ。
 
 ### 勝敗 & 終杯宣告
 - `femme_overkill = femme_intox >= femme_limit + overkill_margin`

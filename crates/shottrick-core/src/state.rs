@@ -51,6 +51,9 @@ pub struct GameState {
     pub player_limit: i32,
     /// Episode-start `player_limit` (preserving DR-sampled value for `reset_player_limit_each_round`).
     pub initial_player_limit: i32,
+    /// Permanent `player_limit` restored across rounds (`0 <= player_limit <= permanent_player_limit <= initial_player_limit`).
+    /// Note: kept out of the frozen 135-dim observation vector (`OBS_DIM = 135`) for checkpoint/ONNX compatibility.
+    pub permanent_player_limit: i32,
     pub femme_intox: i32,
     pub femme_limit: i32,
 

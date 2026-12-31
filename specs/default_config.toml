@@ -31,6 +31,7 @@ cap_abv_after_rule_mult = true        # [Verified] 99 hard cap applies even afte
 rule_mult_only_initial_glasses = true # [Verified] Double/Triple apply only to initially poured glasses, not Heaven & Hell replacements
 can_discard_bad_buzz = false          # [Verified] Fallback always allows if no other cards exist
 water_blessable = true                # [Verified] Demon's Blessing applies to Water(-3) (e.g. -3*4 = -12)
+blessing_reveals_glass = true         # [Verified] Blessing an unrevealed glass reveals its drink & multiplied ABV
 two_hand_halve_round_up = false       # [Verify] false = floor, true = ceil
 decree_affects_pukey_kiss = false     # [Verified] Pukey Kiss still damages Femme even under Decree
 bad_buzz_affects_water = true         # [Verified]
@@ -128,6 +129,7 @@ overkill_bonus = 0.2
 optional_action_penalty = -0.001      # Applied only to rerolls & non-advancing trick plays
 turn_penalty = 0.0
 coin_delta_weight = 0.0
+permanent_limit_loss_penalty = 0.0    # Added to reward per permanent player_limit point lost via CoolOff (must be <= 0.0, e.g. -0.08)
 
 [observation]
 include_bayesian_features = true
@@ -142,7 +144,10 @@ skip_5_cost = 400                     # [Verified]
 skip_10_cost = 800                    # [Verified]
 round_progress_reward = 0.05
 life_lost_penalty = -0.25
-reset_player_limit_each_round = false # CoolOff/FemmeBlessing limit penalties persist [Verified]
+reset_player_limit_each_round = false # CoolOff limit penalties persist across rounds [Verified]
+reset_femme_blessing_limit_each_round = true # [Verified] FemmeBlessing -10 limit penalty resets each round; only CoolOff persists
+start_round_min = 0                   # 0 = disabled (always start at Round 1); >0 samples start round in [min, max]
+start_round_max = 0
 
 # --- Curriculum Presets (Nested TOML Tables for serde) ---
 

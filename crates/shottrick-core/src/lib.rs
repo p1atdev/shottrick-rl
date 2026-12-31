@@ -1511,13 +1511,330 @@ mod tests {
         assert_eq!(st_ec.free_bottle_changes_left, 1);
         assert_eq!(st_ec.current_bottle_change_cost(&cfg), 0);
 
-        // 5. Legacy TOML without `free_bottle_changes_reset_each_turn` parses cleanly.
+        // 5. Legacy TOML without newly added optional fields parses cleanly with verified defaults.
         let legacy_toml: String = DEFAULT_CONFIG_TOML
             .lines()
-            .filter(|line| !line.trim_start().starts_with("free_bottle_changes_reset_each_turn"))
+            .filter(|line| {
+                let t = line.trim_start();
+                !t.starts_with("free_bottle_changes_reset_each_turn")
+                    && !t.starts_with("blessing_reveals_glass")
+                    && !t.starts_with("permanent_limit_loss_penalty")
+                    && !t.starts_with("reset_femme_blessing_limit_each_round")
+                    && !t.starts_with("start_round_min")
+                    && !t.starts_with("start_round_max")
+            })
             .collect::<Vec<_>>()
             .join("\n");
         let parsed = GameConfig::from_toml_str(&legacy_toml, None).unwrap();
         assert!(parsed.economy.free_bottle_changes_reset_each_turn);
+        assert!(parsed.match_rules.blessing_reveals_glass);
+        assert_eq!(parsed.rewards.permanent_limit_loss_penalty, 0.0);
+        assert!(parsed.showdown.reset_femme_blessing_limit_each_round);
+        assert_eq!((parsed.showdown.start_round_min, parsed.showdown.start_round_max), (0, 0));
+
+        // Preset override coverage for newly added fields
+        let custom_toml = format!(
+            "{DEFAULT_CONFIG_TOML}\n\
+             [presets.test_new_overrides.match_rules]\n\
+             blessing_reveals_glass = false\n\
+             [presets.test_new_overrides.rewards]\n\
+             permanent_limit_loss_penalty = -0.05\n\
+             [presets.test_new_overrides.showdown]\n\
+             enabled = true\n\
+             reset_femme_blessing_limit_each_round = false\n\
+             start_round_min = 40\n\
+             start_round_max = 60\n"
+        );
+        let ov = GameConfig::from_toml_str(&custom_toml, Some("test_new_overrides")).unwrap();
+        assert!(!ov.match_rules.blessing_reveals_glass);
+        assert!((ov.rewards.permanent_limit_loss_penalty - (-0.05)).abs() < 1e-6);
+        assert!(!ov.showdown.reset_femme_blessing_limit_each_round);
+        assert_eq!((ov.showdown.start_round_min, ov.showdown.start_round_max), (40, 60));
+
+        // 6. Demon's Blessing on an unrevealed glass reveals its bottle & multiplied ABV,
+        //    updating `unrevealed_pool`, without retroactively revealing a Heaven & Hell original.
+        assert!(cfg.match_rules.blessing_reveals_glass);
+        let mut st_br = reset(&cfg, 307);
+        st_br.phase = Phase::TrickPhase;
+        st_br.player_intox = 25; // Blessing Lv2 (x3)
+        st_br.player_limit = 50;
+        st_br.active_hand[TrickKind::Blessing.index()] = 2;
+        st_br.active_hand[TrickKind::HeavenHell.index()] = 1;
+        st_br.offered_bottles = [
+            BottleKind::Hellquila,
+            BottleKind::Hellmoth,
+            BottleKind::Asmolet,
+        ];
+        st_br.glasses = [
+            GlassSlot {
+                original_bottle: BottleKind::Hellquila,
+                original_revealed: false,
+                current_bottle: BottleKind::Hellquila,
+                current_revealed: false,
+                publicly_revealed: false,
+                blessing_mult: 1,
+                rule_mult_applies: true,
+            },
+            GlassSlot {
+                original_bottle: BottleKind::Hellmoth,
+                original_revealed: false,
+                current_bottle: BottleKind::Hellmoth,
+                current_revealed: false,
+                publicly_revealed: false,
+                blessing_mult: 1,
+                rule_mult_applies: true,
+            },
+            GlassSlot {
+                original_bottle: BottleKind::Asmolet,
+                original_revealed: false,
+                current_bottle: BottleKind::Asmolet,
+                current_revealed: false,
+                publicly_revealed: false,
+                blessing_mult: 1,
+                rule_mult_applies: true,
+            },
+        ];
+        // Bless unrevealed G0 -> reveals both current & original, removes Hellquila from unrevealed_pool,
+        // masks off PlayCheck(0), while keeping `publicly_revealed = false`.
+        st_br.active_hand[TrickKind::Check.index()] = 1;
+        step(&mut st_br, &cfg, Action::PlayBlessing(0)).unwrap();
+        assert!(st_br.glasses[0].current_revealed);
+        assert!(st_br.glasses[0].original_revealed);
+        assert!(!st_br.glasses[0].publicly_revealed);
+        assert_eq!(st_br.glasses[0].blessing_mult, 3);
+        let mask_after_bless = action_mask(&st_br, &cfg);
+        assert!(!mask_after_bless[Action::PlayCheck(0).to_id()]);
+        assert!(mask_after_bless[Action::PlayCheck(1).to_id()]);
+        let pool_after = unrevealed_pool(&st_br);
+        assert_eq!(pool_after[BottleKind::Hellquila.index()], 0);
+        assert_eq!(pool_after[BottleKind::Hellmoth.index()], 1);
+        assert_eq!(pool_after[BottleKind::Asmolet.index()], 1);
+
+        // Reverse order: Heaven & Hell overwriting already-blessed G0 preserves `original_revealed = true`
+        // in `unrevealed_pool` while flipping `publicly_revealed = true` and `rule_mult_applies = false`.
+        st_br.active_hand[TrickKind::HeavenHell.index()] = 2;
+        step(&mut st_br, &cfg, Action::PlayHeavenHellWater(0)).unwrap();
+        assert!(st_br.glasses[0].original_revealed);
+        assert!(st_br.glasses[0].current_revealed);
+        assert!(st_br.glasses[0].publicly_revealed);
+        assert!(!st_br.glasses[0].rule_mult_applies);
+        assert_eq!(st_br.glasses[0].blessing_mult, 1);
+        assert_eq!(unrevealed_pool(&st_br)[BottleKind::Hellquila.index()], 0);
+
+        // Replace unrevealed G1 via Heaven & Hell, then Bless G1 -> must NOT reveal vanished original_bottle!
+        step(&mut st_br, &cfg, Action::PlayHeavenHellSpirytus(1)).unwrap();
+        assert!(st_br.glasses[1].current_revealed);
+        assert!(!st_br.glasses[1].original_revealed);
+        step(&mut st_br, &cfg, Action::PlayBlessing(1)).unwrap();
+        assert!(!st_br.glasses[1].original_revealed);
+        assert_eq!(st_br.glasses[1].blessing_mult, 3);
+
+        // Legacy toggle `blessing_reveals_glass = false` keeps unrevealed glass hidden.
+        let mut no_rev_cfg = cfg.clone();
+        no_rev_cfg.match_rules.blessing_reveals_glass = false;
+        st_br.active_hand[TrickKind::Blessing.index()] = 1;
+        step(&mut st_br, &no_rev_cfg, Action::PlayBlessing(2)).unwrap();
+        assert!(!st_br.glasses[2].current_revealed);
+        assert!(!st_br.glasses[2].original_revealed);
+    }
+
+    #[test]
+    fn showdown_femme_blessing_resets_each_round_while_cooloff_persists() {
+        let mut cfg = GameConfig::preset("stage4_99_showdowns").unwrap();
+        cfg.match_rules.auto_skip_trivial_phases = false;
+        assert!(!cfg.showdown.reset_player_limit_each_round);
+        assert!(cfg.showdown.reset_femme_blessing_limit_each_round);
+
+        let mut st = reset(&cfg, 999);
+        assert_eq!(st.player_limit, 50);
+        assert_eq!(st.permanent_player_limit, 50);
+
+        // 1) Play CoolOff at Lv2 (intox=15 -> req=13 -> limit_pen=2): both limits drop 50 -> 48
+        st.phase = Phase::TrickPhase;
+        st.player_intox = 15;
+        st.active_hand[TrickKind::CoolOff.index()] = 1;
+        step(&mut st, &cfg, Action::PlayCoolOff).unwrap();
+        assert_eq!(st.player_limit, 48);
+        assert_eq!(st.permanent_player_limit, 48);
+
+        // 2) Trigger FemmeBlessing failure (-10): player_limit drops 48 -> 38, permanent stays 48
+        st.phase = Phase::PickOneGlass;
+        st.active_femme_tricks.insert(FemmeTrick::FemmeBlessing);
+        st.player_intox = 0;
+        st.femme_intox = 0;
+        st.glasses[0].current_bottle = BottleKind::Water; // -3
+        st.glasses[1].current_bottle = BottleKind::Hellquila; // +5
+        st.glasses[2].current_bottle = BottleKind::Hellquila; // +5
+        step(&mut st, &cfg, Action::PickGlass(0)).unwrap();
+        assert_eq!(st.player_limit, 38);
+        assert_eq!(st.permanent_player_limit, 48);
+
+        // 3) Win Round 1 -> RoundTransition restores player_limit to permanent (48), NOT 50 or 38!
+        st.phase = Phase::PickOneGlass;
+        st.active_femme_tricks.clear();
+        st.femme_intox = st.femme_limit - 1;
+        st.glasses[0].current_bottle = BottleKind::Water;
+        st.glasses[1].current_bottle = BottleKind::Hellquila;
+        st.glasses[2].current_bottle = BottleKind::Hellquila;
+        step(&mut st, &cfg, Action::PickGlass(0)).unwrap();
+        assert_eq!(st.phase, Phase::RoundTransition);
+        assert_eq!(st.player_limit, 48);
+        assert_eq!(st.permanent_player_limit, 48);
+        step(&mut st, &cfg, Action::NextRound).unwrap();
+        assert_eq!(st.round, 2);
+        assert_eq!(st.player_limit, 48);
+        assert_eq!(st.permanent_player_limit, 48);
+
+        // 4) If FemmeBlessing drops round player_limit to 0 while permanent > 0 & lives > 0,
+        //    player consumes a candle and retries the round with player_limit restored to permanent!
+        let lives_before = st.lives;
+        st.player_limit = 8; // e.g., after prior FemmeBlessing stacks within the round
+        st.permanent_player_limit = 48;
+        st.player_intox = 0;
+        st.femme_intox = 0;
+        st.phase = Phase::PickOneGlass;
+        st.active_femme_tricks.insert(FemmeTrick::FemmeBlessing);
+        st.glasses[0].current_bottle = BottleKind::Water;
+        st.glasses[1].current_bottle = BottleKind::Hellquila;
+        st.glasses[2].current_bottle = BottleKind::Hellquila;
+        step(&mut st, &cfg, Action::PickGlass(0)).unwrap();
+        assert_ne!(st.phase, Phase::Terminal);
+        assert_eq!(st.lives, lives_before - 1);
+        assert_eq!(st.round, 2);
+        assert_eq!(st.player_limit, 48);
+        assert_eq!(st.permanent_player_limit, 48);
+
+        // 5) Optional permanent_limit_loss_penalty & start_round_min/max curriculum knobs
+        let mut shaped = GameConfig::preset("stage4_99_showdowns").unwrap();
+        shaped.match_rules.auto_skip_trivial_phases = false;
+        shaped.rewards.permanent_limit_loss_penalty = -0.08;
+        shaped.showdown.start_round_min = 50;
+        shaped.showdown.start_round_max = 75;
+        shaped.validate().unwrap();
+        let mut st_s = reset(&shaped, 123);
+        assert!((50..=75).contains(&st_s.round));
+        assert_eq!(st_s.femme_limit, shaped.showdown.femme_limit_for_round(st_s.round));
+        st_s.phase = Phase::TrickPhase;
+        st_s.player_intox = 15; // CoolOff Lv2 -> -2 perm limit
+        st_s.active_hand[TrickKind::CoolOff.index()] = 1;
+        let res = step(&mut st_s, &shaped, Action::PlayCoolOff).unwrap();
+        let expected_rew = shaped.rewards.optional_action_penalty + 2.0 * (-0.08);
+        assert!((res.reward - expected_rew).abs() < 1e-6);
+
+        // 6) Simultaneous Draw (true, true) + FemmeBlessing collapse in 99 Showdowns:
+        //    retries same round WITHOUT losing a candle and restores permanent_player_limit!
+        let mut st_draw = reset(&cfg, 1001);
+        st_draw.lives = 2;
+        st_draw.round = 3;
+        st_draw.player_limit = 8;
+        st_draw.permanent_player_limit = 48;
+        st_draw.player_intox = 0;
+        st_draw.femme_intox = st_draw.femme_limit - 1;
+        st_draw.phase = Phase::PickOneGlass;
+        st_draw.active_femme_tricks.insert(FemmeTrick::FemmeBlessing);
+        st_draw.glasses[0].current_bottle = BottleKind::Water; // -3
+        st_draw.glasses[1].current_bottle = BottleKind::Hellquila; // +5 -> kills Femme
+        st_draw.glasses[2].current_bottle = BottleKind::Hellquila; // +5
+        step(&mut st_draw, &cfg, Action::PickGlass(0)).unwrap();
+        assert_ne!(st_draw.phase, Phase::Terminal);
+        assert_eq!(st_draw.lives, 2); // candle preserved on draw
+        assert_eq!(st_draw.round, 3);
+        assert_eq!(st_draw.player_limit, 48);
+        assert_eq!(st_draw.permanent_player_limit, 48);
+
+        // 7) PlayCoolOff at player_limit <= limit_pen in 99 Showdowns (lives > 0):
+        //    (a) transient collapse (player_limit=3, permanent=43) -> spends 1 candle, restores 40
+        let mut st_co_tr = reset(&shaped, 1002);
+        st_co_tr.lives = 2;
+        st_co_tr.round = 5;
+        st_co_tr.player_limit = 3;
+        st_co_tr.permanent_player_limit = 43;
+        st_co_tr.player_intox = 2; // CoolOff Lv1 -> -3
+        st_co_tr.phase = Phase::TrickPhase;
+        st_co_tr.active_hand[TrickKind::CoolOff.index()] = 1;
+        step(&mut st_co_tr, &shaped, Action::PlayCoolOff).unwrap();
+        assert_ne!(st_co_tr.phase, Phase::Terminal);
+        assert_eq!(st_co_tr.lives, 1);
+        assert_eq!(st_co_tr.round, 5);
+        assert_eq!(st_co_tr.player_limit, 40);
+        assert_eq!(st_co_tr.permanent_player_limit, 40);
+
+        //    (b) permanent collapse (player_limit=2, permanent=2) -> instant Outcome::Loss despite lives=2,
+        //        and permanent_limit_loss_penalty charges only clamped perm_lost = 2 (not 3)!
+        let mut st_co_perm = reset(&shaped, 1003);
+        st_co_perm.lives = 2;
+        st_co_perm.player_limit = 2;
+        st_co_perm.permanent_player_limit = 2;
+        st_co_perm.player_intox = 2; // CoolOff Lv1 -> -3 clamped to -2
+        st_co_perm.phase = Phase::TrickPhase;
+        st_co_perm.active_hand[TrickKind::CoolOff.index()] = 1;
+        let res_perm = step(&mut st_co_perm, &shaped, Action::PlayCoolOff).unwrap();
+        assert_eq!(st_co_perm.phase, Phase::Terminal);
+        assert_eq!(st_co_perm.outcome, Outcome::Loss);
+        assert_eq!(st_co_perm.permanent_player_limit, 0);
+        let expected_loss_rew =
+            shaped.rewards.optional_action_penalty + 2.0 * (-0.08) + shaped.rewards.loss;
+        assert!((res_perm.reward - expected_loss_rew).abs() < 1e-6);
+
+        //    (c) reset_player_limit_each_round = true: CoolOff does not reduce permanent_player_limit or charge penalty
+        let mut cfg_reset_all = shaped.clone();
+        cfg_reset_all.showdown.reset_player_limit_each_round = true;
+        let mut st_ra = reset(&cfg_reset_all, 1004);
+        st_ra.phase = Phase::TrickPhase;
+        st_ra.player_intox = 15;
+        st_ra.active_hand[TrickKind::CoolOff.index()] = 1;
+        let res_ra = step(&mut st_ra, &cfg_reset_all, Action::PlayCoolOff).unwrap();
+        assert_eq!(st_ra.player_limit, 48);
+        assert_eq!(st_ra.permanent_player_limit, 50);
+        assert!((res_ra.reward - cfg_reset_all.rewards.optional_action_penalty).abs() < 1e-6);
+
+        //    (d) reset_femme_blessing_limit_each_round = false: FemmeBlessing also reduces permanent_player_limit
+        let mut cfg_persist_fb = cfg.clone();
+        cfg_persist_fb.showdown.reset_femme_blessing_limit_each_round = false;
+        let mut st_pfb = reset(&cfg_persist_fb, 1005);
+        st_pfb.phase = Phase::PickOneGlass;
+        st_pfb.active_femme_tricks.insert(FemmeTrick::FemmeBlessing);
+        st_pfb.glasses[0].current_bottle = BottleKind::Water;
+        st_pfb.glasses[1].current_bottle = BottleKind::Hellquila;
+        st_pfb.glasses[2].current_bottle = BottleKind::Hellquila;
+        step(&mut st_pfb, &cfg_persist_fb, Action::PickGlass(0)).unwrap();
+        assert_eq!(st_pfb.player_limit, 40);
+        assert_eq!(st_pfb.permanent_player_limit, 40);
+
+        // 8) Validation guards & start_round edge cases (99..=99 direct win, non-showdown zero RNG drift)
+        for (lo, hi) in [(0, 10), (10, 0), (80, 50), (1, 100)] {
+            let mut bad = cfg.clone();
+            bad.showdown.start_round_min = lo;
+            bad.showdown.start_round_max = hi;
+            assert!(bad.validate().is_err(), "expected validation error for ({lo}, {hi})");
+        }
+        let mut bad_pen = cfg.clone();
+        bad_pen.rewards.permanent_limit_loss_penalty = 0.05;
+        assert!(bad_pen.validate().is_err());
+
+        // Boundary 99..=99 terminates directly with Outcome::Win without RoundTransition
+        let mut cfg_r99 = cfg.clone();
+        cfg_r99.showdown.start_round_min = 99;
+        cfg_r99.showdown.start_round_max = 99;
+        cfg_r99.validate().unwrap();
+        let mut st_r99 = reset(&cfg_r99, 1006);
+        assert_eq!(st_r99.round, 99);
+        assert_eq!(st_r99.femme_limit, cfg_r99.showdown.femme_limit_end);
+        st_r99.phase = Phase::PickOneGlass;
+        st_r99.femme_intox = st_r99.femme_limit - 1;
+        st_r99.glasses[0].current_bottle = BottleKind::Water;
+        st_r99.glasses[1].current_bottle = BottleKind::Hellquila;
+        st_r99.glasses[2].current_bottle = BottleKind::Hellquila;
+        step(&mut st_r99, &cfg_r99, Action::PickGlass(0)).unwrap();
+        assert_eq!(st_r99.phase, Phase::Terminal);
+        assert_eq!(st_r99.outcome, Outcome::Win);
+
+        // Non-showdown preset ignores start_round range with zero RNG drift
+        let cfg_1v1_a = GameConfig::preset("stage3_full_battle").unwrap();
+        let mut cfg_1v1_b = cfg_1v1_a.clone();
+        cfg_1v1_b.showdown.start_round_min = 50;
+        cfg_1v1_b.showdown.start_round_max = 75;
+        cfg_1v1_b.validate().unwrap();
+        assert_eq!(reset(&cfg_1v1_a, 777), reset(&cfg_1v1_b, 777));
     }
 }

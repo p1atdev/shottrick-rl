@@ -29,8 +29,16 @@ pub fn reset(cfg: &GameConfig, seed: u64) -> GameState {
     } else {
         cfg.match_rules.player_limit
     };
+    let start_round = if cfg.showdown.enabled && cfg.showdown.start_round_min > 0 {
+        rng.gen_range_i32_inclusive(
+            cfg.showdown.start_round_min as i32,
+            cfg.showdown.start_round_max as i32,
+        ) as u16
+    } else {
+        1
+    };
     let femme_limit = if cfg.showdown.enabled {
-        cfg.showdown.femme_limit_for_round(1)
+        cfg.showdown.femme_limit_for_round(start_round)
     } else if cfg.match_rules.femme_limit_min > 0 {
         if cfg.match_rules.femme_limit_log_uniform {
             rng.gen_log_uniform_i32_inclusive(
@@ -60,11 +68,12 @@ pub fn reset(cfg: &GameConfig, seed: u64) -> GameState {
         overkill: false,
         turn: 1,
         steps: 0,
-        round: 1,
+        round: start_round,
         lives: initial_lives,
         player_intox: 0,
         player_limit,
         initial_player_limit: player_limit,
+        permanent_player_limit: player_limit,
         femme_intox: 0,
         femme_limit,
         coins: cfg.match_rules.initial_coins.clamp(0, cfg.match_rules.max_coins),
@@ -116,7 +125,10 @@ pub fn effective_trick_level(state: &GameState, cfg: &GameConfig, trick: TrickKi
     };
     let mut best = 0u8;
     for lv in 1..=max_lv {
-        let req = cfg.tricks.req_for_level(trick, (lv - 1) as usize, state.player_limit) + brain_fog;
+        let req = cfg
+            .tricks
+            .req_for_level(trick, (lv - 1) as usize, state.player_limit)
+            .saturating_add(brain_fog);
         if state.player_intox >= req {
             best = lv;
         }
@@ -560,6 +572,15 @@ fn apply_action_inner(
             // ignores `blessing_mult` on Water when `!water_blessable`).
             let cap = cfg.match_rules.max_glass_abv as u32;
             slot.blessing_mult = ((slot.blessing_mult as u32) * mult).min(cap) as u8;
+            if cfg.match_rules.blessing_reveals_glass {
+                // Only mark `original_revealed` if the glass was still showing its original
+                // unrevealed pour (do not retroactively leak a vanished Heaven & Hell original).
+                // Keep `publicly_revealed` reserved for Heaven & Hell replacements (`rule_mult_applies = false`).
+                if !slot.current_revealed {
+                    slot.original_revealed = true;
+                }
+                slot.current_revealed = true;
+            }
         }
         Action::PlayHeavenHellWater(g) => {
             let lv = consume_trick(state, cfg, TrickKind::HeavenHell, coin_delta);
@@ -583,12 +604,18 @@ fn apply_action_inner(
             if cfg.match_rules.clamp_intox_zero && state.player_intox < 0 {
                 state.player_intox = 0;
             }
+            if !(cfg.showdown.enabled && cfg.showdown.reset_player_limit_each_round) {
+                let prev_perm = state.permanent_player_limit;
+                state.permanent_player_limit = (state.permanent_player_limit - limit_pen).max(0);
+                let perm_lost = prev_perm.saturating_sub(state.permanent_player_limit);
+                if cfg.rewards.permanent_limit_loss_penalty != 0.0 && perm_lost > 0 {
+                    *extra_reward += (perm_lost as f32) * cfg.rewards.permanent_limit_loss_penalty;
+                }
+            }
             state.player_limit = (state.player_limit - limit_pen).max(0);
-            if state.player_limit <= 0 {
-                state.outcome = Outcome::Loss;
-                state.phase = Phase::Terminal;
-            } else if state.player_intox >= state.player_limit {
-                if cfg.showdown.enabled && state.lives > 0 {
+            let can_continue_limit = can_continue_showdown_limit(state, cfg);
+            if state.player_limit <= 0 || state.player_intox >= state.player_limit {
+                if cfg.showdown.enabled && state.lives > 0 && can_continue_limit {
                     state.lives -= 1;
                     *extra_reward += cfg.showdown.life_lost_penalty;
                     start_showdown_round(state, cfg, state.round);
@@ -941,8 +968,13 @@ fn resolve_drinking(
             player_cmp_abv > femme_cmp_abv
         };
         if !satisfied {
-            state.player_limit =
-                (state.player_limit - cfg.match_rules.femme_blessing_limit_penalty).max(0);
+            let pen = cfg.match_rules.femme_blessing_limit_penalty;
+            state.player_limit = (state.player_limit - pen).max(0);
+            if !cfg.showdown.reset_femme_blessing_limit_each_round
+                && !(cfg.showdown.enabled && cfg.showdown.reset_player_limit_each_round)
+            {
+                state.permanent_player_limit = (state.permanent_player_limit - pen).max(0);
+            }
             femme_blessing_penalized = true;
         }
     }
@@ -969,7 +1001,7 @@ fn resolve_drinking(
     };
 
     // 4. Outcome check (handles both single-match and 99 Showdowns multi-round progression)
-    let can_continue_limit = state.player_limit > 0 || cfg.showdown.reset_player_limit_each_round;
+    let can_continue_limit = can_continue_showdown_limit(state, cfg);
     match (player_dead, femme_dead) {
         (true, true) => {
             add_coins(
@@ -1088,10 +1120,22 @@ fn advance_to_next_turn(state: &mut GameState, cfg: &GameConfig) {
     begin_turn(state, cfg);
 }
 
+#[inline]
+fn can_continue_showdown_limit(state: &GameState, cfg: &GameConfig) -> bool {
+    if cfg.showdown.reset_player_limit_each_round {
+        true
+    } else {
+        state.permanent_player_limit > 0
+    }
+}
+
 fn clear_round_transient_state(state: &mut GameState, cfg: &GameConfig) {
     state.player_intox = 0;
     if cfg.showdown.reset_player_limit_each_round {
         state.player_limit = state.initial_player_limit;
+        state.permanent_player_limit = state.initial_player_limit;
+    } else if cfg.showdown.reset_femme_blessing_limit_each_round {
+        state.player_limit = state.permanent_player_limit;
     }
     state.femme_intox = 0;
     state.femme_drink_counter = 0;

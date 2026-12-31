@@ -59,6 +59,8 @@ pub struct MatchRulesConfig {
     pub rule_mult_only_initial_glasses: bool,
     pub can_discard_bad_buzz: bool,
     pub water_blessable: bool,
+    #[serde(default = "default_true")]
+    pub blessing_reveals_glass: bool,
     pub two_hand_halve_round_up: bool,
     pub decree_affects_pukey_kiss: bool,
     pub bad_buzz_affects_water: bool,
@@ -209,6 +211,8 @@ pub struct RewardsConfig {
     pub optional_action_penalty: f32,
     pub turn_penalty: f32,
     pub coin_delta_weight: f32,
+    #[serde(default)]
+    pub permanent_limit_loss_penalty: f32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -230,6 +234,12 @@ pub struct ShowdownConfig {
     pub round_progress_reward: f32,
     pub life_lost_penalty: f32,
     pub reset_player_limit_each_round: bool,
+    #[serde(default = "default_true")]
+    pub reset_femme_blessing_limit_each_round: bool,
+    #[serde(default)]
+    pub start_round_min: u16,
+    #[serde(default)]
+    pub start_round_max: u16,
 }
 
 impl ShowdownConfig {
@@ -287,6 +297,7 @@ struct MatchRulesOverride {
     rule_mult_only_initial_glasses: Option<bool>,
     can_discard_bad_buzz: Option<bool>,
     water_blessable: Option<bool>,
+    blessing_reveals_glass: Option<bool>,
     two_hand_halve_round_up: Option<bool>,
     decree_affects_pukey_kiss: Option<bool>,
     bad_buzz_affects_water: Option<bool>,
@@ -390,6 +401,7 @@ struct RewardsOverride {
     optional_action_penalty: Option<f32>,
     turn_penalty: Option<f32>,
     coin_delta_weight: Option<f32>,
+    permanent_limit_loss_penalty: Option<f32>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -411,6 +423,9 @@ struct ShowdownOverride {
     round_progress_reward: Option<f32>,
     life_lost_penalty: Option<f32>,
     reset_player_limit_each_round: Option<bool>,
+    reset_femme_blessing_limit_each_round: Option<bool>,
+    start_round_min: Option<u16>,
+    start_round_max: Option<u16>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -532,6 +547,7 @@ impl GameConfig {
             set_opt!(rule_mult_only_initial_glasses);
             set_opt!(can_discard_bad_buzz);
             set_opt!(water_blessable);
+            set_opt!(blessing_reveals_glass);
             set_opt!(two_hand_halve_round_up);
             set_opt!(decree_affects_pukey_kiss);
             set_opt!(bad_buzz_affects_water);
@@ -684,6 +700,9 @@ impl GameConfig {
             if let Some(v) = r.coin_delta_weight {
                 self.rewards.coin_delta_weight = v;
             }
+            if let Some(v) = r.permanent_limit_loss_penalty {
+                self.rewards.permanent_limit_loss_penalty = v;
+            }
         }
         if let Some(o) = &ov.observation
             && let Some(v) = o.include_bayesian_features
@@ -708,6 +727,9 @@ impl GameConfig {
             set_opt!(round_progress_reward);
             set_opt!(life_lost_penalty);
             set_opt!(reset_player_limit_each_round);
+            set_opt!(reset_femme_blessing_limit_each_round);
+            set_opt!(start_round_min);
+            set_opt!(start_round_max);
         }
     }
 
@@ -857,10 +879,14 @@ impl GameConfig {
             ("optional_action_penalty", r.optional_action_penalty),
             ("turn_penalty", r.turn_penalty),
             ("coin_delta_weight", r.coin_delta_weight),
+            ("permanent_limit_loss_penalty", r.permanent_limit_loss_penalty),
         ] {
             if !val.is_finite() {
                 return Err(format!("rewards.{name} must be finite"));
             }
+        }
+        if r.permanent_limit_loss_penalty > 0.0 {
+            return Err("rewards.permanent_limit_loss_penalty must be <= 0.0".into());
         }
         let s = &self.showdown;
         if s.total_rounds == 0 {
@@ -877,6 +903,17 @@ impl GameConfig {
         }
         if !s.round_progress_reward.is_finite() || !s.life_lost_penalty.is_finite() {
             return Err("showdown rewards must be finite".into());
+        }
+        if (s.start_round_min == 0) != (s.start_round_max == 0) {
+            return Err("showdown.start_round_min and start_round_max must either both be 0 or both be > 0".into());
+        }
+        if s.start_round_min > 0
+            && (s.start_round_min > s.start_round_max || s.start_round_max > s.total_rounds)
+        {
+            return Err(format!(
+                "showdown.start_round range ({}..={}) must satisfy 1 <= min <= max <= total_rounds ({})",
+                s.start_round_min, s.start_round_max, s.total_rounds
+            ));
         }
         Ok(())
     }

@@ -1086,7 +1086,7 @@ body {
         `Player [${tr.player_bottles.join(", ") || "Skip"}] (${tr.player_delta >= 0 ? "+" : ""}${tr.player_delta})`,
         `Femme [${tr.femme_bottles.join(", ") || "None"}] (${tr.femme_delta >= 0 ? "+" : ""}${tr.femme_delta})`
       ];
-      if (tr.kiss_transfer > 0) details.push(`PukeyKiss転嫁 +${tr.kiss_transfer}`);
+      if (tr.kiss_transfer > 0) details.push(`PukeyKiss転嫁 ${tr.kiss_transfer}`);
       if (tr.bell_succeeded !== null) details.push(`錯乱の鐘 ${tr.bell_succeeded ? "成功" : "失敗"}`);
       if (tr.two_hand_halved) details.push("両手半減発動");
       if (tr.smashed_glass !== null) details.push(`破壊 G${tr.smashed_glass}`);

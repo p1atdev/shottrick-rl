@@ -33,7 +33,7 @@ can_discard_bad_buzz = false          # [Verified] Fallback always allows if no 
 water_blessable = true                # [Verified] Demon's Blessing applies to Water(-3) (e.g. -3*4 = -12)
 blessing_reveals_glass = true         # [Verified] Blessing an unrevealed glass reveals its drink & multiplied ABV
 two_hand_halve_round_up = false       # [Verify] false = floor, true = ceil
-decree_affects_pukey_kiss = false     # [Verified] Pukey Kiss still damages Femme even under Decree
+decree_affects_pukey_kiss = true      # [Verified] Pukey Kiss counts as Femme drinking, so under Decree it reduces Femme's intox
 bad_buzz_affects_water = true         # [Verified]
 bell_resolve_before_pick = false      # [Verify] false avoids pre-pick RNG leakage
 heaven_hell_reveals_original = false  # [Verified]

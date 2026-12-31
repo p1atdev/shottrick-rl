@@ -1262,7 +1262,7 @@ mod tests {
     fn verified_water_blessing_pukey_kiss_decree_and_economy_rules() {
         let mut cfg = GameConfig::default();
         assert!(cfg.match_rules.water_blessable);
-        assert!(!cfg.match_rules.decree_affects_pukey_kiss);
+        assert!(cfg.match_rules.decree_affects_pukey_kiss);
         assert!(cfg.match_rules.pukey_kiss_ends_trick_phase);
         assert!(!cfg.match_rules.resetting_shot_requires_other_card);
         assert!(cfg.economy.free_bottle_changes_reset_each_turn);
@@ -1335,12 +1335,12 @@ mod tests {
         assert_eq!(st.last_turn_summary.femme_delta, 12);
         assert_eq!(st.femme_intox, 22);
 
-        // 2. Pukey Kiss under Decree still damages Femme (does NOT heal Femme!).
+        // 2. Pukey Kiss under Decree counts as Femme drinking and reduces Femme's intox!
         let mut st_pk = reset(&cfg, 302);
         st_pk.phase = Phase::TrickPhase;
         st_pk.player_intox = 48;
         st_pk.player_limit = 50;
-        st_pk.femme_intox = 10;
+        st_pk.femme_intox = 30;
         st_pk.femme_limit = 100;
         st_pk.active_femme_tricks = FemmeTrickSet::EMPTY;
         st_pk.active_femme_tricks.insert(FemmeTrick::Decree);
@@ -1374,13 +1374,33 @@ mod tests {
                 rule_mult_applies: false,
             },
         ];
+        let mut st_pk_clamp = st_pk;
+        st_pk_clamp.femme_intox = 10;
+        let mut st_pk_legacy = st_pk;
+        st_pk_legacy.femme_intox = 10;
+
         step(&mut st_pk, &cfg, Action::PlayPukeyKiss).unwrap();
         assert_eq!(st_pk.phase, Phase::PickOneGlass);
         step(&mut st_pk, &cfg, Action::PickGlass(0)).unwrap();
         assert_eq!(st_pk.last_turn_summary.kiss_transfer, 18);
-        // Femme took -1 (Belphemide under Decree) + 18 (Pukey Kiss unaffected by Decree) = +17!
-        assert_eq!(st_pk.last_turn_summary.femme_delta, 17);
-        assert_eq!(st_pk.femme_intox, 27);
+        // Femme took -1 (Belphemide under Decree) - 18 (Pukey Kiss inverted by Decree) = -19!
+        assert_eq!(st_pk.last_turn_summary.femme_delta, -19);
+        assert_eq!(st_pk.femme_intox, 11); // 30 - 19
+
+        // Clamping to 0 when Decree + Pukey Kiss drops femme_intox below 0:
+        step(&mut st_pk_clamp, &cfg, Action::PlayPukeyKiss).unwrap();
+        step(&mut st_pk_clamp, &cfg, Action::PickGlass(0)).unwrap();
+        assert_eq!(st_pk_clamp.last_turn_summary.femme_delta, -19);
+        assert_eq!(st_pk_clamp.femme_intox, 0);
+
+        // Legacy toggle `decree_affects_pukey_kiss = false` still adds +18 under Decree:
+        let mut legacy_pk_cfg = cfg.clone();
+        legacy_pk_cfg.match_rules.decree_affects_pukey_kiss = false;
+        step(&mut st_pk_legacy, &legacy_pk_cfg, Action::PlayPukeyKiss).unwrap();
+        step(&mut st_pk_legacy, &legacy_pk_cfg, Action::PickGlass(0)).unwrap();
+        assert_eq!(st_pk_legacy.last_turn_summary.kiss_transfer, 18);
+        assert_eq!(st_pk_legacy.last_turn_summary.femme_delta, 17);
+        assert_eq!(st_pk_legacy.femme_intox, 27);
 
         // 2b. HellSpirytus draws from {Check, TwoHand, CoolOff} (same pool as Hellquila).
         let mut st_hs = reset(&cfg, 305);

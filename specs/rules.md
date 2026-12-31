@@ -77,7 +77,7 @@
 | 5 | **ブレイクスルー** | `2 / 14 / 26 / 38` | なし | **はい** | `breakthrough_played_lv = lv` を記録して `SmashGlass` へ移行。1杯割って自分は飲まない（ファムは残り2杯から1杯飲む）。Lv2: 50%で+1、Lv3: 確定+1、Lv4: 確定+2 枚の `チェック` をターン終了時にドロー。 | [Verified] |
 | 6 | **ドーピング** | `1 / 13 / 25 / 37` | なし | いいえ | 使用時の発動 `lv` を `doping_pending_by_lv[lv - 1] += 1` として記録（同ターンにクールダウンしても使用時Lvを保持）。ターン終了時、各 `lv` について `player_drinks_this_turn * doping_pending_by_lv[lv - 1]` 枚の `悪魔の肝臓(lv)` を獲得。 | [Verified] |
 | 7 | **天国地獄** | `2 / 14 / 26 / 38` | グラス1つ (+目標) | いいえ | 指定グラス `g` を、指定側（お水 `-3` or ヘルスピリタス `+9`）へ確率 `heaven_hell_skill_prob[lv]` でグラスごと入れ替え（失敗時は逆側へ変化）。`current_bottle` を更新し `current_revealed = true`。元の祝福倍率をリセット（`heaven_hell_resets_blessing = true`）し、登場時グラス限定のダブル／トリプル対象から外れる（`rule_mult_only_initial_glasses = true`）。`heaven_hell_reveals_original` (`false` デフォルト) は設定化。 | 効果・リセット・非適用 [Verified] / 初期公開 [Configurable] |
-| 8 | **ピューキーキス** | `max(1, limit - [4,3,2,1])` | なし | **はい** | `pukey_kiss_active_lv = lv` を記録し、即座に `PickOneGlass` へ移行（`pukey_kiss_ends_trick_phase = true`、他のトリックとは事前に組み合わせ、トゥーハンド／錯乱の鐘／ブレイクスルーとは併用不可）。このターン自分が受ける正の酔い度上昇をすべてファムへ転嫁（悪魔のお触れ下でもファムを回復させず加算、`decree_affects_pukey_kiss = false`）。ターン終了時にアクティブ手札を消去（通常ドローは残らない、`pukey_kiss_wipe_after_draw = true`）し、`pukey_kiss_kept_checks[lv]` (`[0, 1, 2, 3]`) 枚の `チェック` を残す（パッシブ消去は `pukey_kiss_clears_passives` で設定化）。 | 基本効果・即移行・枚数・お触れ・ブレインフォグ [Verified] / パッシブ消去 [Verify] |
+| 8 | **ピューキーキス** | `max(1, limit - [4,3,2,1])` | なし | **はい** | `pukey_kiss_active_lv = lv` を記録し、即座に `PickOneGlass` へ移行（`pukey_kiss_ends_trick_phase = true`、他のトリックとは事前に組み合わせ、トゥーハンド／錯乱の鐘／ブレイクスルーとは併用不可）。このターン自分が受ける正の酔い度上昇をすべてファムへ転嫁（ファムが飲んだ扱いになるため、悪魔のお触れ発動中は反転してファムの酔い度を減少させる、`decree_affects_pukey_kiss = true`）。ターン終了時にアクティブ手札を消去（通常ドローは残らない、`pukey_kiss_wipe_after_draw = true`）し、`pukey_kiss_kept_checks[lv]` (`[0, 1, 2, 3]`) 枚の `チェック` を残す（パッシブ消去は `pukey_kiss_clears_passives` で設定化）。 | 基本効果・即移行・枚数・お触れ・ブレインフォグ [Verified] / パッシブ消去 [Verify] |
 | 9 | **リセットショット** | `2 / 14 / 26 / 38` | なし | いいえ | 自身を消費し、手札の他のアクティブ・トリックをすべて解放済みプールからランダム再抽選（単独発動可、`resetting_shot_requires_other_card = false`）。Lv2/3/4で確率 `[0.0, 0.25, 0.50, 1.00]` で `チェック` を1枚追加。 | [Verified] |
 
 ### パッシブカード（カウントバケット表現でゼロオーバーフロー保証）
@@ -143,7 +143,7 @@ drink_abv = if cap_abv_after_rule_mult {
 ### ファムの飲酒解決
 1. `錯乱の鐘` 判定：`bell_played_lv > 0` かつ確率 `bell_success_prob[lv]` 成功なら、残り2杯すべてを `S_f` とする。それ以外は残りグラスから `femme_ai_mode`（デフォルト一様ランダム）で1杯を `S_f` とする。
 2. 各グラス `g ∈ S_f` について `f_g = effective_abv(g)` とし、`悪魔のお触れ` 有効時は `f_g = -f_g`。
-3. 合計 `femme_delta = sum(f_g) + if decree_affects_pukey_kiss && active(Decree) { -kiss_transfer } else { kiss_transfer }`。
+3. 合計 `femme_delta = sum(f_g) + if decree_affects_pukey_kiss && active(Decree) { -kiss_transfer } else { kiss_transfer }`（デフォルト `decree_affects_pukey_kiss = true` [Verified]）。
 4. `femme_intox = if clamp_intox_zero { max(0, femme_intox + femme_delta) } else { femme_intox + femme_delta }`（複数杯 + ピューキーキスを一括合算した上でクランプ・終杯宣告判定を実施 [Verify]）。
 5. `femme_drink_counter += S_f.len() * (if active(Double) { 2 } else { 1 })`。
 

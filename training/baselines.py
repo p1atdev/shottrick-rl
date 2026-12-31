@@ -396,7 +396,8 @@ class ComboHeuristicPolicy:
                         break
 
             # Break-glass emergency under TrickTax: don't burn last coins on non-saving tricks if Breakthrough saves us
-            can_kiss_combo = kiss_active or (m[ACT_PUKEY_KISS] and max(abv) >= 5.0 - 1e-4)
+            # Note: Under Decree, PukeyKiss transfer reduces Femme's intox, so only treat it as an offensive combo when !decree.
+            can_kiss_combo = (not decree) and (kiss_active or (m[ACT_PUKEY_KISS] and max(abv) >= 5.0 - 1e-4))
             need_breakthrough = (not can_kiss_combo) and (max(safe) < 0.6)
             if check_act is not None and not (trick_tax and need_breakthrough and m[ACT_BREAKTHROUGH]):
                 candidate = check_act
@@ -481,7 +482,12 @@ class ComboHeuristicPolicy:
                     candidate = ACT_BLESSING_BASE + w_target
 
                 # 7. PukeyKiss (phase-advancing: transitions immediately to PickOneGlass after buffs!)
-                elif m[ACT_PUKEY_KISS] and max(abv) >= 5.0 - 1e-4:
+                # Under Decree, PukeyKiss heals Femme, so only use it offensively when !decree
+                # (or as a last-resort life-saver when Breakthrough is unavailable).
+                elif m[ACT_PUKEY_KISS] and (
+                    (not decree and max(abv) >= 5.0 - 1e-4)
+                    or (decree and max(safe) < 0.5 and not m[ACT_BREAKTHROUGH])
+                ):
                     candidate = ACT_PUKEY_KISS
 
                 # 8. Bell of Confusion
@@ -530,7 +536,8 @@ class ComboHeuristicPolicy:
                 femme_ok_avg = 0.5 * sum(f_ok[j] for j in others)
 
                 if kiss_active:
-                    kiss_dmg = max(0.0, abv[g])
+                    kiss_raw = max(0.0, abv[g])
+                    kiss_dmg = -kiss_raw if decree else kiss_raw
                     score = kiss_dmg * 3.0 + femme_avg_dmg + femme_leth_avg * 30.0
                 else:
                     score = (
@@ -558,7 +565,8 @@ class ComboHeuristicPolicy:
                     continue
                 femme_dmg = -abv[rem] if decree else abv[rem]
                 if kiss_active:
-                    kiss_dmg = max(0.0, abv[a]) + max(0.0, abv[b])
+                    kiss_raw = max(0.0, abv[a]) + max(0.0, abv[b])
+                    kiss_dmg = -kiss_raw if decree else kiss_raw
                     score = kiss_dmg * 2.0 + femme_dmg + f_leth[rem] * 40.0
                 else:
                     pair_sum = abv[a] + abv[b]

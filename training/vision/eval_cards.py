@@ -11,7 +11,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from assist_vision.cards import ACTIVE_TRICK_NAMES, CardMatcher, DetectedCard, OnnxCardDetector
+from assist_vision.cards import CARD_DETECTOR_NAMES, CardMatcher, DetectedCard, OnnxCardDetector
 
 
 def _load_yolo_labels(label_path: Path, img_w: int, img_h: int) -> list[tuple[str, float, float]]:
@@ -24,10 +24,10 @@ def _load_yolo_labels(label_path: Path, img_w: int, img_h: int) -> list[tuple[st
         if len(parts) < 5:
             continue
         cid = int(parts[0])
-        if 0 <= cid < len(ACTIVE_TRICK_NAMES):
+        if 0 <= cid < len(CARD_DETECTOR_NAMES):
             cx = float(parts[1]) * img_w
             cy = float(parts[2]) * img_h
-            out.append((ACTIVE_TRICK_NAMES[cid], cx, cy))
+            out.append((CARD_DETECTOR_NAMES[cid], cx, cy))
     return out
 
 
@@ -142,7 +142,7 @@ def evaluate_detector(
     f1 = 2 * precision * recall / max(1e-9, precision + recall)
 
     per_class = {}
-    for name in ACTIVE_TRICK_NAMES:
+    for name in CARD_DETECTOR_NAMES:
         c_tp = tp_cls[name]
         c_fp = fp_cls[name]
         c_fn = fn_cls[name]

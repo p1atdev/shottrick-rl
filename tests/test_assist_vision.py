@@ -1564,7 +1564,7 @@ def test_onnx_card_detector_matches_synthetic_hands_and_brightness() -> None:
     from collections import Counter
 
     from assist_vision.cards import (
-        ACTIVE_TRICK_NAMES,
+        CARD_DETECTOR_NAMES,
         OnnxCardDetector,
         create_card_detector,
         default_card_detector_onnx_path,
@@ -1578,7 +1578,7 @@ def test_onnx_card_detector_matches_synthetic_hands_and_brightness() -> None:
         generate_synthetic_sample,
     )
 
-    assert CARD_CLASS_NAMES == ACTIVE_TRICK_NAMES
+    assert CARD_CLASS_NAMES == CARD_DETECTOR_NAMES
     onnx_path = default_card_detector_onnx_path()
     if not onnx_path.is_file():
         pytest.skip("card_detector.onnx not built yet")
@@ -1594,14 +1594,14 @@ def test_onnx_card_detector_matches_synthetic_hands_and_brightness() -> None:
         img, labels, _ = generate_synthetic_sample(tpls, rng, [])
         preds = det.detect_cards(img, roi_origin=(0, 580))
         assert [c.cx for c in preds] == sorted(c.cx for c in preds)
-        gt_counts = Counter(ACTIVE_TRICK_NAMES[cid] for cid, *_ in labels)
+        gt_counts = Counter(CARD_DETECTOR_NAMES[cid] for cid, *_ in labels)
         pred_counts = Counter(c.name for c in preds)
         if gt_counts == pred_counts:
             exact += 1
     assert exact >= int(total * 0.90), f"expected >=90% exact hand match, got {exact}/{total}"
 
     # Verify per-class brightness thresholds distinguish enabled dark cards (Check/Doping)
-    # from dimmed bright cards (HeavenHell/ResettingShot) under Restriction.
+    # from dimmed bright cards (HeavenHell/ResettingShot) and passive cards (DevilLiver/BadBuzz).
     canvas = np.full((500, 1920, 3), 20, dtype=np.uint8)
     empty_assets = SynthAssets([], [], None, None, [])
     for idx, (cname, scale) in enumerate([
@@ -1609,10 +1609,12 @@ def test_onnx_card_detector_matches_synthetic_hands_and_brightness() -> None:
         ("Doping", 1.0),
         ("HeavenHell", 0.45),
         ("ResettingShot", 0.45),
+        ("DevilLiver", 1.0),
+        ("BadBuzz", 0.45),
     ]):
         sprite, _, _ = _build_card_sprite(tpls[cname], 1.0, rng, empty_assets, dim_factor=scale)
         sh, sw = sprite.shape[:2]
-        x0 = 260 + idx * 320
+        x0 = 120 + idx * 280
         y0 = 80
         canvas[y0:y0 + sh, x0:x0 + sw] = sprite
     bright_preds = {c.name: c.bright for c in det.detect_cards(canvas, roi_origin=(0, 580))}
@@ -1620,6 +1622,8 @@ def test_onnx_card_detector_matches_synthetic_hands_and_brightness() -> None:
     assert bright_preds.get("Doping") is True
     assert bright_preds.get("HeavenHell") is False
     assert bright_preds.get("ResettingShot") is False
+    assert bright_preds.get("DevilLiver") is True
+    assert bright_preds.get("BadBuzz") is False
 
     # Verify FramePerception can instantiate and run OnnxCardDetector cleanly
     fp = FramePerception(use_apple_vision=False, enable_bottle_classifier=False, card_detector="onnx")
@@ -1919,5 +1923,31 @@ def test_hf_card_detector_resolution_order_and_download_fallback(monkeypatch, tm
     fetched = hub.resolve_card_detector_onnx_path(download=True, repo_id="shottrick/card-detector")
     assert fetched == tmp_path / hub.CARD_DETECTOR_HF_FILENAME
     assert called == [hub.CARD_DETECTOR_HF_FILENAME, hub.CARD_DETECTOR_META_HF_FILENAME]
+
+
+def test_tracker_syncs_detected_passive_cards_without_hover() -> None:
+    t = GameStateTracker()
+    t.update(_live_rack(5))
+    # Mid-battle attach where BadBuzz and DevilLiver are detected directly by 12-class YOLO without hovering.
+    fan = _fan("Check", "TwoHand", "BadBuzz", "DevilLiver")
+    s = t.update(FrameReading("TrickPhase", detected_cards=fan)).state
+    assert sum(s["active_hand"]) == 2
+    assert sum(s["bad_buzz_by_turn"]) == 1
+    assert sum(sum(r) for r in s["livers_by_turn_lv"]) == 1
+
+    # In DiscardExcess, red check mark directly above DevilLiver matches DevilLiver even without hover!
+    t.update(FrameReading("PickGlass"))
+    disc_cards = _fan("Check", "TwoHand", "CoolOff", "Blessing", "BadBuzz", "DevilLiver", "Doping", "Breakthrough")
+    disc = FrameReading("DiscardExcess", discard_required=1, discard_selected=0, coins=415, detected_cards=disc_cards)
+    t.update(disc)
+    liver_cx = next(c.cx for c in disc_cards if c.name == "DevilLiver")
+    disc.discard_selected = 1
+    disc.discard_marks = [liver_cx + 95]
+    t.update(disc)
+    assert t._discard_selection == [("DevilLiver", 1)]
+    after = t.update(_live_rack(6, coins=435)).state
+    assert sum(sum(r) for r in after["livers_by_turn_lv"]) == 0
+    assert sum(after["bad_buzz_by_turn"]) == 1
+
 
 

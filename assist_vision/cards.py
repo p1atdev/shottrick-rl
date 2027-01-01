@@ -66,6 +66,13 @@ ACTIVE_TRICK_NAMES: tuple[str, ...] = (
     "ResettingShot",
 )
 
+PASSIVE_CARD_NAMES: tuple[str, ...] = (
+    "DevilLiver",
+    "BadBuzz",
+)
+
+CARD_DETECTOR_NAMES: tuple[str, ...] = ACTIVE_TRICK_NAMES + PASSIVE_CARD_NAMES
+
 
 def parse_trick_tooltip(text: str) -> tuple[str | None, int | None]:
     """Parse a Japanese trick tooltip banner (e.g. `'錯乱の鐘 Lv.1'`) -> `(trick_name, lv)`."""
@@ -410,7 +417,7 @@ class OnnxCardDetector:
             else:
                 self._names = tuple(str(x) for x in raw_names)
         else:
-            self._names = ACTIVE_TRICK_NAMES
+            self._names = CARD_DETECTOR_NAMES
 
         # Per-class brightness thresholds on the upper-left 65%x65% artwork patch so dark
         # cards (Check, Doping) still classify bright=True when enabled and bright cards
@@ -549,22 +556,25 @@ _DEFAULT_CLASS_BRIGHT_THRESHOLDS: dict[str, float] = {
     "HeavenHell": 107.0,
     "PukeyKiss": 46.5,
     "ResettingShot": 98.0,
+    "DevilLiver": 62.5,
+    "BadBuzz": 45.0,
 }
 
 
 def _load_class_bright_thresholds(template_path: Path) -> dict[str, float]:
     out = dict(_DEFAULT_CLASS_BRIGHT_THRESHOLDS)
-    if not template_path.is_file():
-        return out
-    try:
-        data = np.load(template_path)
-        for name in data.files:
-            im = data[name]
-            h, w = im.shape[:2]
-            ul = im[: max(1, int(round(h * 0.65))), : max(1, int(round(w * 0.65)))]
-            out[name] = float(ul.max(axis=2).mean()) * 0.66
-    except Exception:
-        pass
+    for archive_path in (template_path, template_path.parent / "passive_templates.npz"):
+        if not archive_path.is_file():
+            continue
+        try:
+            data = np.load(archive_path)
+            for name in data.files:
+                im = data[name]
+                h, w = im.shape[:2]
+                ul = im[: max(1, int(round(h * 0.65))), : max(1, int(round(w * 0.65)))]
+                out[name] = float(ul.max(axis=2).mean()) * 0.69
+        except Exception:
+            pass
     return out
 
 

@@ -581,12 +581,27 @@ class GameStateTracker:
 
         counts = [0] * 10
         bright_tricks: list[str] = []
+        det_bad_buzz = 0
+        det_devil_liver = 0
         for card in reading.detected_cards:
             idx = TRICK_INDEX.get(card.name)
             if idx is not None:
                 counts[idx] += 1
                 if card.bright and card.name not in bright_tricks:
                     bright_tricks.append(card.name)
+            elif card.name == "BadBuzz":
+                det_bad_buzz += 1
+            elif card.name == "DevilLiver":
+                det_devil_liver += 1
+
+        if det_bad_buzz > sum(self._state["bad_buzz_by_turn"]):
+            missing_bb = det_bad_buzz - sum(self._state["bad_buzz_by_turn"])
+            self._state["bad_buzz_by_turn"][2] = min(8, self._state["bad_buzz_by_turn"][2] + missing_bb)
+        total_livers = sum(sum(r) for r in self._state["livers_by_turn_lv"])
+        if det_devil_liver > total_livers:
+            missing_dl = det_devil_liver - total_livers
+            lv_idx = max(0, min(3, (reading.hovered_card_lv or 1) - 1)) if reading.hovered_card == "DevilLiver" else 0
+            self._state["livers_by_turn_lv"][1][lv_idx] = min(8, self._state["livers_by_turn_lv"][1][lv_idx] + missing_dl)
 
         # Ensure hovered active card is also represented in detected counts.
         if reading.hovered_card in TRICK_INDEX:
@@ -1221,8 +1236,9 @@ class GameStateTracker:
                 self._pending_breakthrough = False
                 continuing_trick = True
             limit_hand = self.hand_limit or 8
+            active_det_count = sum(1 for c in reading.detected_cards if c.name in TRICK_INDEX)
             if (continuing_trick and not self._trick_animation and reading.detected_cards
-                    and len(reading.detected_cards) + 1 < sum(trick_prev_state["active_hand"])
+                    and active_det_count + 1 < sum(trick_prev_state["active_hand"])
                     and sum(trick_prev_state["active_hand"]) <= limit_hand
                     and reading.hovered_card is None):
                 # The action button can stay readable while the fan fades out for 1 frame.
@@ -1388,10 +1404,16 @@ class GameStateTracker:
             # A selected card goes dark. Keep the full hand for the model
             # until the discard is confirmed by a transition to the next turn.
             counts = [0] * 10
+            det_bad_buzz = 0
+            det_devil_liver = 0
             for card in reading.detected_cards:
                 idx = TRICK_INDEX.get(card.name)
                 if idx is not None:
                     counts[idx] += 1
+                elif card.name == "BadBuzz":
+                    det_bad_buzz += 1
+                elif card.name == "DevilLiver":
+                    det_devil_liver += 1
             if reading.hovered_card in TRICK_INDEX:
                 h_idx = TRICK_INDEX[reading.hovered_card]
                 if counts[h_idx] == 0:
@@ -1403,6 +1425,14 @@ class GameStateTracker:
                 if total_livers == 0:
                     lv_idx = max(0, min(3, (reading.hovered_card_lv or 1) - 1))
                     self._state["livers_by_turn_lv"][1][lv_idx] = 1
+            if det_bad_buzz > sum(self._state["bad_buzz_by_turn"]):
+                missing_bb = det_bad_buzz - sum(self._state["bad_buzz_by_turn"])
+                self._state["bad_buzz_by_turn"][2] = min(8, self._state["bad_buzz_by_turn"][2] + missing_bb)
+            total_livers = sum(sum(r) for r in self._state["livers_by_turn_lv"])
+            if det_devil_liver > total_livers:
+                missing_dl = det_devil_liver - total_livers
+                lv_idx = max(0, min(3, (reading.hovered_card_lv or 1) - 1)) if reading.hovered_card == "DevilLiver" else 0
+                self._state["livers_by_turn_lv"][1][lv_idx] = min(8, self._state["livers_by_turn_lv"][1][lv_idx] + missing_dl)
 
             passives_total = sum(sum(r) for r in self._state["livers_by_turn_lv"]) + sum(
                 self._state["bad_buzz_by_turn"]

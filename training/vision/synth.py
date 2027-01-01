@@ -23,7 +23,11 @@ import cv2
 import numpy as np
 import yaml
 
-from training.vision import CARD_CLASS_NAMES as ACTIVE_TRICK_NAMES
+from training.vision import (
+    ACTIVE_TRICK_CLASS_NAMES,
+    CARD_CLASS_NAMES,
+    PASSIVE_CARD_CLASS_NAMES,
+)
 
 ROI_W: int = 1480
 ROI_H: int = 380
@@ -53,10 +57,22 @@ class SynthAssets:
 def _load_templates(template_path: Path) -> dict[str, np.ndarray]:
     data = np.load(template_path)
     out: dict[str, np.ndarray] = {}
-    for name in ACTIVE_TRICK_NAMES:
+    for name in ACTIVE_TRICK_CLASS_NAMES:
         if name not in data.files:
             raise KeyError(f"missing template {name!r} in {template_path}")
         out[name] = data[name].astype(np.uint8)
+    passive_path = template_path.parent / "passive_templates.npz"
+    if passive_path.is_file():
+        pdata = np.load(passive_path)
+        for name in PASSIVE_CARD_CLASS_NAMES:
+            if name in pdata.files:
+                out[name] = pdata[name].astype(np.uint8)
+    for name in PASSIVE_CARD_CLASS_NAMES:
+        if name not in out:
+            if name in data.files:
+                out[name] = data[name].astype(np.uint8)
+            else:
+                raise KeyError(f"missing passive template {name!r} in {passive_path} or {template_path}")
     return out
 
 
@@ -395,22 +411,18 @@ def generate_synthetic_sample(
         mode = "discard_dense"  # Tightly fanned 8..10 cards (DiscardExcess)
         n_cards = int(rng.integers(8, 11))
 
-    # Optional Restriction mode: only 1 active card type stays bright
+    # Optional Restriction mode: only 1 active trick type stays bright (passives are always dimmed).
+    n_active = len(ACTIVE_TRICK_CLASS_NAMES)
     restriction_mode = n_cards >= 2 and rng.random() < 0.22
-    allowed_cls = int(rng.integers(0, len(ACTIVE_TRICK_NAMES))) if restriction_mode else -1
+    allowed_cls = int(rng.integers(0, n_active)) if restriction_mode else -1
 
     card_specs: list[tuple[int, str]] = []
     for _ in range(n_cards):
-        if rng.random() < 0.12:
-            card_specs.append((-1, "PassiveDistractor"))
-        else:
-            if card_specs and rng.random() < 0.25:
-                prev_active = [c for c in card_specs if c[0] >= 0]
-                if prev_active:
-                    card_specs.append(prev_active[int(rng.integers(0, len(prev_active)))])
-                    continue
-            cid = int(rng.integers(0, len(ACTIVE_TRICK_NAMES)))
-            card_specs.append((cid, ACTIVE_TRICK_NAMES[cid]))
+        if card_specs and rng.random() < 0.25:
+            card_specs.append(card_specs[int(rng.integers(0, len(card_specs)))])
+            continue
+        cid = int(rng.integers(0, len(CARD_CLASS_NAMES)))
+        card_specs.append((cid, CARD_CLASS_NAMES[cid]))
 
     # Compute real PGST fan coordinates (art center in ROI y = 1080p y - 580)
     positions: list[tuple[float, float, float, float]] = []
@@ -480,6 +492,7 @@ def generate_synthetic_sample(
     for layer_id, idx in enumerate(order, start=1):
         cid, cname = card_specs[idx]
         cx, cy, sc, ang = positions[idx]
+        is_passive = cid >= n_active
         is_dim = False
         dim_factor = 1.0
         if restriction_mode and cid != allowed_cls:
@@ -487,7 +500,11 @@ def generate_synthetic_sample(
             dim_factor = float(rng.uniform(0.24, 0.54))
         elif idx in discard_selected:
             is_dim = True
-            dim_factor = float(rng.uniform(0.40, 0.68))
+            dim_factor = float(rng.uniform(0.38, 0.66))
+        elif is_passive and mode in ("hand_view", "trick_phase") and rng.random() < 0.90:
+            # Passive cards (DevilLiver / BadBuzz) are unplayable and rendered dimmed outside DiscardExcess.
+            is_dim = True
+            dim_factor = float(rng.uniform(0.36, 0.56))
 
         tpl = templates[cname] if cid >= 0 else None
         sprite, mask, art_rect = _build_card_sprite(tpl, sc, rng, assets, dim_factor=dim_factor)
@@ -633,8 +650,8 @@ def generate_dataset(
         "path": str(out_dir),
         "train": "images/train",
         "val": "images/val",
-        "nc": len(ACTIVE_TRICK_NAMES),
-        "names": {i: name for i, name in enumerate(ACTIVE_TRICK_NAMES)},
+        "nc": len(CARD_CLASS_NAMES),
+        "names": {i: name for i, name in enumerate(CARD_CLASS_NAMES)},
     }
     yaml_path.write_text(yaml.safe_dump(cfg, sort_keys=False, allow_unicode=True), encoding="utf-8")
     return yaml_path

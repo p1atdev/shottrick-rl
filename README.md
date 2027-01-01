@@ -5,9 +5,9 @@
 ## Overview
 - **Rust Core Engine (`crates/shottrick-core`)**:
   - Zero-allocation `Copy` game state with inline deterministic `Xoshiro256++` PRNG.
-  - Full core battle rules: all 11 drinks (including dynamic `Astaquila`), all 10 Intoxication Tricks (`Lv1–Lv4` dynamic threshold scaling), `Devil's Liver` & `Bad Buzz` passives, all 15 Femme Tricks (up to 2 simultaneous), coin economy & rerolls, per-episode limit domain randomization, and **99 Showdowns** multi-round mode.
+  - Full core battle rules: all 12 drinks (including `Hellmoth` and dynamic `Astaquila`), all 10 Intoxication Tricks (`Lv1–Lv4` dynamic threshold scaling), `Devil's Liver` & `Bad Buzz` passives, all 15 Femme Tricks (up to 2 simultaneous), coin economy & rerolls, per-episode limit domain randomization, and **99 Showdowns** multi-round mode.
 - **RL Environment (`crates/shottrick-env`, `crates/shottrick-py`, `python/shottrick`)**:
-  - `OBS_DIM = 134` Markov observation vector with exact Bayesian posterior `U_pool` tracking and zero hidden-information leakage.
+  - `OBS_DIM = 135` Markov observation vector with exact Bayesian posterior `U_pool` tracking and zero hidden-information leakage.
   - `NUM_ACTIONS = 48` phase-decomposed discrete action space with strict public-state Action Masking.
   - GIL-released Rayon parallel `ShotTrickVecEnv.step_into` with exact truncation `final_obs` preservation for PPO GAE, plus Gymnasium single-env wrapper (`ShotTrickEnv`) and structured `inspect_slot` viewer API.
 - **Shared Training & Analysis Suite (`training/`)**:
@@ -28,8 +28,20 @@ shottrick-rl/
 
 ## Quick Start
 
-### 1. Build & Install `shottrick`
-Requires Rust (`cargo`) and Python `>=3.10,<3.14` (recommended: `uv`).
+### 1. Install `shottrick`
+Prebuilt wheels are published on PyPI for Linux, macOS, and Windows (Python `>=3.11`, no Rust toolchain required):
+
+```bash
+pip install shottrick
+# With Gymnasium single-env wrapper (`ShotTrickEnv`)
+pip install "shottrick[gym]"
+# Or with uv
+uv add shottrick
+uv add "shottrick[gym]"
+```
+
+#### Building from Source (Development)
+Requires Rust (`cargo`, 1.85+) and Python `>=3.11` (recommended: `uv`):
 
 ```bash
 uv venv --python 3.12
@@ -39,7 +51,7 @@ VIRTUAL_ENV=$PWD/.venv .venv/bin/maturin develop --release
 
 Build standalone distributable wheel & sdist:
 ```bash
-.venv/bin/maturin build -i .venv/bin/python --release --out dist
+.venv/bin/maturin build --release --out dist
 .venv/bin/maturin sdist --out dist
 ```
 
@@ -58,7 +70,7 @@ for _ in range(1000):
     buf.step(env, u.argmax(axis=1).astype(np.int64))
 ```
 
-Single-environment Gymnasium usage:
+Single-environment Gymnasium usage (requires `shottrick[gym]`):
 ```python
 from shottrick import ShotTrickEnv
 
@@ -97,4 +109,4 @@ cargo run --release --bin shottrick-vec-bench -- 512 10000 stage3_full_battle
 ```
 
 ## Configuration
-All rule constants and curriculum/difficulty presets live in [specs/default_config.toml](specs/default_config.toml) and are documented in [specs/rules.md](specs/rules.md) and [specs/rl_interface.md](specs/rl_interface.md).
+All rule constants and curriculum/difficulty presets live in [specs/default_config.toml](https://github.com/p1atdev/shottrick-rl/blob/main/specs/default_config.toml) and are documented in [specs/rules.md](https://github.com/p1atdev/shottrick-rl/blob/main/specs/rules.md) and [specs/rl_interface.md](https://github.com/p1atdev/shottrick-rl/blob/main/specs/rl_interface.md).

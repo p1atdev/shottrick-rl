@@ -3,6 +3,7 @@ name = "shottrick-env"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 description = "RL observation encoder, action masking, and parallel VecEnv for PGST"
 
 [dependencies]

@@ -1,0 +1,301 @@
+name: Release to PyPI
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
+
+permissions:
+  contents: read
+
+jobs:
+  check-version:
+    name: Check version & Rust tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Verify Cargo.toml, pyproject.toml, and git tag versions match
+        run: |
+          python - <<'EOF'
+          import os, re, tomllib
+
+          with open("pyproject.toml", "rb") as f:
+              py_ver = tomllib.load(f)["project"]["version"]
+          with open("Cargo.toml", "rb") as f:
+              cargo_ver = tomllib.load(f)["workspace"]["package"]["version"]
+
+          # Normalize Cargo SemVer pre-releases (e.g. 0.1.0-rc.1) to PEP 440 (0.1.0rc1).
+          cargo_pep440 = re.sub(
+              r"-(alpha|beta|rc)\.?(\d+)$",
+              lambda m: {"alpha": "a", "beta": "b", "rc": "rc"}[m.group(1)] + m.group(2),
+              cargo_ver,
+          )
+          assert py_ver == cargo_pep440, (
+              f"Version mismatch: pyproject.toml={py_ver} vs Cargo.toml={cargo_ver} (PEP 440: {cargo_pep440})"
+          )
+
+          ref = os.environ.get("GITHUB_REF", "")
+          event = os.environ.get("GITHUB_EVENT_NAME", "")
+          if ref.startswith("refs/tags/v"):
+              tag_ver = ref.removeprefix("refs/tags/v")
+              assert tag_ver == py_ver, f"Tag mismatch: tag=v{tag_ver} vs package={py_ver}"
+              mode = "release" if event == "push" else "dry run on tag"
+              print(f"Verified version ({mode}): {py_ver}")
+          else:
+              print(f"Verified manifest version (dry run): {py_ver}")
+          EOF
+      - name: Run Rust unit tests
+        run: cargo test -p shottrick-core -p shottrick-env --locked
+
+  linux:
+    name: Linux (${{ matrix.platform.target }})
+    runs-on: ${{ matrix.platform.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - runner: ubuntu-24.04
+            target: x86_64
+            test: true
+          - runner: ubuntu-24.04
+            target: aarch64
+            test: false
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Build wheel
+        uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.platform.target }}
+          args: --release --locked --out dist
+          sccache: ${{ github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/') }}
+          manylinux: auto
+      - name: Test built wheel (Python 3.11 / abi3 floor)
+        if: ${{ matrix.platform.test }}
+        run: |
+          set -euo pipefail
+          set -- dist/*.whl
+          test "$#" -eq 1
+          whl="$1"
+          python -m venv .test-venv
+          .test-venv/bin/python -m pip install --upgrade pip
+          .test-venv/bin/python -m pip install "${whl}[gym]" pytest
+          .test-venv/bin/python -c "import shottrick; print(shottrick.__file__, shottrick.OBS_DIM, shottrick.NUM_ACTIONS)"
+          .test-venv/bin/pytest tests/test_python_env.py -v -k "not throughput"
+      - name: Upload wheel
+        uses: actions/upload-artifact@v6
+        with:
+          name: dist-linux-${{ matrix.platform.target }}
+          path: dist
+
+  musllinux:
+    name: musllinux (${{ matrix.platform.target }})
+    runs-on: ${{ matrix.platform.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - runner: ubuntu-24.04
+            target: x86_64
+          - runner: ubuntu-24.04
+            target: aarch64
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Build wheel
+        uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.platform.target }}
+          args: --release --locked --out dist
+          sccache: ${{ github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/') }}
+          manylinux: musllinux_1_2
+      - name: Upload wheel
+        uses: actions/upload-artifact@v6
+        with:
+          name: dist-musllinux-${{ matrix.platform.target }}
+          path: dist
+
+  macos:
+    name: macOS (${{ matrix.platform.target }})
+    runs-on: ${{ matrix.platform.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - runner: macos-latest
+            target: aarch64
+          - runner: macos-15-intel
+            target: x86_64
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Build wheel
+        uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.platform.target }}
+          args: --release --locked --out dist
+          sccache: ${{ github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/') }}
+      - name: Test built wheel
+        run: |
+          set -euo pipefail
+          set -- dist/*.whl
+          test "$#" -eq 1
+          whl="$1"
+          python -m venv .test-venv
+          .test-venv/bin/python -m pip install --upgrade pip
+          .test-venv/bin/python -m pip install "${whl}[gym]" pytest
+          .test-venv/bin/python -c "import shottrick; print(shottrick.__file__, shottrick.OBS_DIM, shottrick.NUM_ACTIONS)"
+          .test-venv/bin/pytest tests/test_python_env.py -v -k "not throughput"
+      - name: Upload wheel
+        uses: actions/upload-artifact@v6
+        with:
+          name: dist-macos-${{ matrix.platform.target }}
+          path: dist
+
+  windows:
+    name: Windows (${{ matrix.platform.target }})
+    runs-on: ${{ matrix.platform.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - runner: windows-latest
+            target: x64
+            python_arch: x64
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          architecture: ${{ matrix.platform.python_arch }}
+      - name: Build wheel
+        uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.platform.target }}
+          args: --release --locked --out dist
+          sccache: ${{ github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/') }}
+      - name: Test built wheel
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m venv .test-venv
+          .test-venv\Scripts\python.exe -m pip install --upgrade pip
+          $whls = @(Get-Item dist\*.whl)
+          if ($whls.Count -ne 1) { throw "Expected 1 wheel, found $($whls.Count)" }
+          .test-venv\Scripts\python.exe -m pip install "$($whls[0].FullName)[gym]" pytest
+          .test-venv\Scripts\python.exe -c "import shottrick; print(shottrick.__file__, shottrick.OBS_DIM, shottrick.NUM_ACTIONS)"
+          .test-venv\Scripts\pytest.exe tests/test_python_env.py -v -k "not throughput"
+      - name: Upload wheel
+        uses: actions/upload-artifact@v6
+        with:
+          name: dist-windows-${{ matrix.platform.target }}
+          path: dist
+
+  sdist:
+    name: Source distribution (sdist)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Build sdist
+        uses: PyO3/maturin-action@v1
+        with:
+          command: sdist
+          args: --out dist
+      - name: Validate & smoke-test sdist build
+        run: |
+          set -euo pipefail
+          set -- dist/*.tar.gz
+          test "$#" -eq 1
+          sdist_abs="$(realpath "$1")"
+          python -m venv /tmp/sdist-venv
+          /tmp/sdist-venv/bin/python -m pip install --upgrade pip twine
+          /tmp/sdist-venv/bin/twine check --strict "$sdist_abs"
+          (
+            cd /tmp
+            /tmp/sdist-venv/bin/python -m pip install --no-binary shottrick "$sdist_abs"
+            /tmp/sdist-venv/bin/python -c "import shottrick; env = shottrick.ShotTrickVecEnv(4); obs, mask = env.reset(); print('sdist ok:', shottrick.__file__, obs.shape, mask.shape)"
+          )
+      - name: Upload sdist
+        uses: actions/upload-artifact@v6
+        with:
+          name: dist-sdist
+          path: dist
+
+  publish-pypi:
+    name: Publish to PyPI
+    runs-on: ubuntu-latest
+    if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+    needs: [check-version, linux, musllinux, macos, windows, sdist]
+    environment:
+      name: pypi
+      url: https://pypi.org/p/shottrick
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - name: Verify distribution files & metadata
+        run: |
+          set -euo pipefail
+          ls -la dist
+          test "$(ls -1 dist/*.whl | wc -l)" -eq 7
+          test "$(ls -1 dist/*.tar.gz | wc -l)" -eq 1
+          python -m pip install --quiet twine
+          twine check --strict dist/*
+      - name: Publish to PyPI (Trusted Publishing)
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/
+
+  github-release:
+    name: Attach distributions to GitHub Release
+    runs-on: ubuntu-latest
+    if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+    needs: [publish-pypi]
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if out=$(gh release view "$TAG" 2>&1); then
+            gh release upload "$TAG" dist/* --clobber
+          elif [[ "$out" == *"release not found"* ]]; then
+            gh release create "$TAG" dist/* --verify-tag --generate-notes
+          else
+            echo "$out" >&2
+            exit 1
+          fi

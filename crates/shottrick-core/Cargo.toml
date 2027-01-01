@@ -3,6 +3,7 @@ name = "shottrick-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 description = "Zero-allocation deterministic game engine for PUKEY GODDESS SHOT TRICK (PGST)"
 
 [dependencies]

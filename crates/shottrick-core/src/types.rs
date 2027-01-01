@@ -1,5 +1,6 @@
 //! Core domain enums, bitmasks, glass slots, and action definitions for PGST.
 
+use serde::{Deserialize, Serialize};
 use std::fmt;
 
 pub const NUM_BOTTLES: usize = 12;
@@ -10,7 +11,7 @@ pub const NUM_GLASSES: usize = 3;
 pub const NUM_ACTIONS: usize = 48;
 
 #[repr(u8)]
-#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum BottleKind {
     #[default]
     Hellquila = 0,
@@ -82,7 +83,7 @@ impl fmt::Display for BottleKind {
 }
 
 #[repr(u8)]
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum TrickKind {
     Check = 0,
     TwoHand = 1,
@@ -147,7 +148,7 @@ impl fmt::Display for TrickKind {
 }
 
 #[repr(u8)]
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum FemmeTrick {
     Double = 0,
     Triple = 1,
@@ -256,7 +257,7 @@ impl FemmeTrickSet {
 }
 
 #[repr(u8)]
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Phase {
     FemmeTrickDecision = 0,
     BottleDecision = 1,
@@ -277,7 +278,7 @@ impl Phase {
 }
 
 #[repr(u8)]
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Outcome {
     Ongoing = 0,
     Win = 1,

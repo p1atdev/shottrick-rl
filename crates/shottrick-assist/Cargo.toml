@@ -1,0 +1,26 @@
+[package]
+name = "shottrick-assist"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Native macOS GPUI play-assist overlay and ONNX policy runner for PGST"
+
+[features]
+default = ["download-binaries"]
+download-binaries = ["ort/download-binaries", "ort/copy-dylibs"]
+
+[dependencies]
+shottrick-core = { path = "../shottrick-core" }
+shottrick-env = { path = "../shottrick-env" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "tls-native", "api-31"] }
+gpui = { version = "0.2.2", features = ["runtime_shaders"] }
+raw-window-handle = "0.6"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSGeometry"] }
+objc2-app-kit = { version = "0.3", features = ["NSWindow", "NSColor", "NSScreen", "NSRunningApplication", "NSResponder", "NSView"] }
+core-graphics = "0.25"
+core-foundation = "0.10"

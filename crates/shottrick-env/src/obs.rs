@@ -269,7 +269,7 @@ pub fn encode_observation(state: &GameState, cfg: &GameConfig, out: &mut [f32; O
 
 #[allow(clippy::too_many_arguments)]
 #[inline]
-fn evaluate_single_bottle_outcome(
+pub(crate) fn evaluate_single_bottle_outcome(
     b: BottleKind,
     eff: i32,
     state: &GameState,

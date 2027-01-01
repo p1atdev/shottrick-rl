@@ -1,9 +1,14 @@
 //! `shottrick-env`: RL observation encoder and parallel zero-allocation `VecEnv` for PGST.
 
 pub mod obs;
+pub mod public_state;
 pub mod vec_env;
 
 pub use obs::{OBS_DIM, encode_observation};
+pub use public_state::{
+    EncodedPublicState, GlassSummary, PublicGlass, PublicState, PublicStateSummary,
+    encode_public_state,
+};
 pub use shottrick_core;
 pub use vec_env::{StepBatchOut, VecEnv};
 

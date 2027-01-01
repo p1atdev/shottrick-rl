@@ -4,6 +4,12 @@ members = [
     "crates/shottrick-core",
     "crates/shottrick-env",
     "crates/shottrick-py",
+    "crates/shottrick-assist",
+]
+default-members = [
+    "crates/shottrick-core",
+    "crates/shottrick-env",
+    "crates/shottrick-py",
 ]
 
 [workspace.package]

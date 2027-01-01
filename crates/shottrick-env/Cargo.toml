@@ -8,6 +8,8 @@ description = "RL observation encoder, action masking, and parallel VecEnv for P
 [dependencies]
 shottrick-core = { path = "../shottrick-core" }
 rayon = { workspace = true }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
 
 [[bin]]
 name = "shottrick-vec-bench"

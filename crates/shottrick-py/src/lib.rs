@@ -7,7 +7,9 @@ use numpy::{
 use shottrick_core::{
     Action, BottleKind, FemmeTrick, GameConfig, NUM_ACTIONS, Outcome, PRESET_NAMES, TrickKind,
 };
-use shottrick_env::{OBS_DIM, StepBatchOut, VecEnv};
+use shottrick_env::{
+    OBS_DIM, PublicState, StepBatchOut, VecEnv, encode_public_state as encode_public_state_rs,
+};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
@@ -15,6 +17,29 @@ use rayon::ThreadPool;
 
 type ResetOut<'py> = (Bound<'py, PyArray2<f32>>, Bound<'py, PyArray2<bool>>);
 type ResetSlotOut<'py> = (Bound<'py, PyArray1<f32>>, Bound<'py, PyArray1<bool>>);
+type PublicEncodeOut<'py> = (
+    Bound<'py, PyArray1<f32>>,
+    Bound<'py, PyArray1<bool>>,
+    String,
+);
+
+fn resolve_game_config(
+    preset: Option<&str>,
+    config_path: Option<&str>,
+    config_toml: Option<&str>,
+) -> PyResult<GameConfig> {
+    match (config_path, config_toml, preset) {
+        (Some(_), Some(_), _) => Err(PyValueError::new_err(
+            "specify at most one of config_path or config_toml",
+        )),
+        (Some(path), None, p) => GameConfig::from_file(path, p).map_err(PyValueError::new_err),
+        (None, Some(toml_str), p) => {
+            GameConfig::from_toml_str(toml_str, p).map_err(PyValueError::new_err)
+        }
+        (None, None, Some(p)) => GameConfig::preset(p).map_err(PyValueError::new_err),
+        (None, None, None) => Ok(GameConfig::default()),
+    }
+}
 
 /// High-throughput Rust vectorized environment for PUKEY GODDESS SHOT TRICK (PGST).
 #[pyclass(module = "shottrick")]
@@ -48,18 +73,7 @@ impl ShotTrickVecEnv {
         num_threads: Option<usize>,
         parallel_threshold: usize,
     ) -> PyResult<Self> {
-        let cfg = match (config_path, config_toml, preset) {
-            (Some(_), Some(_), _) => {
-                return Err(PyValueError::new_err(
-                    "specify at most one of config_path or config_toml",
-                ));
-            }
-            (Some(path), None, p) => GameConfig::from_file(path, p),
-            (None, Some(toml_str), p) => GameConfig::from_toml_str(toml_str, p),
-            (None, None, Some(p)) => GameConfig::preset(p),
-            (None, None, None) => Ok(GameConfig::default()),
-        }
-        .map_err(PyValueError::new_err)?;
+        let cfg = resolve_game_config(preset, config_path, config_toml)?;
 
         let mut inner =
             VecEnv::new(cfg, num_envs, seed, auto_reset).map_err(PyValueError::new_err)?;
@@ -749,6 +763,44 @@ impl ShotTrickVecEnv {
 
         Ok(d)
     }
+
+    /// Export slot `idx`'s strictly public/player-observable state as JSON (`PublicState`).
+    #[pyo3(signature = (idx = 0))]
+    fn export_public_state_json(&self, idx: usize) -> PyResult<String> {
+        let Some(st) = self.inner.get_state(idx) else {
+            return Err(PyValueError::new_err(format!(
+                "slot index {idx} out of bounds (num_envs={})",
+                self.inner.num_envs()
+            )));
+        };
+        PublicState::from_game_state(st)
+            .to_json_string_pretty()
+            .map_err(PyValueError::new_err)
+    }
+}
+
+/// Encode a validated `PublicState` JSON payload into exact `(obs[135], action_mask[48], summary_json)`.
+#[pyfunction]
+#[pyo3(signature = (state_json, preset = None, config_path = None, config_toml = None))]
+fn encode_public_state_json<'py>(
+    py: Python<'py>,
+    state_json: &str,
+    preset: Option<&str>,
+    config_path: Option<&str>,
+    config_toml: Option<&str>,
+) -> PyResult<PublicEncodeOut<'py>> {
+    let cfg = resolve_game_config(preset, config_path, config_toml)?;
+    let pub_state = PublicState::from_json_str(state_json).map_err(PyValueError::new_err)?;
+    let encoded = encode_public_state_rs(&pub_state, &cfg).map_err(PyValueError::new_err)?;
+    let summary_json = encoded
+        .summary(pub_state.phase)
+        .to_json_string()
+        .map_err(PyValueError::new_err)?;
+    Ok((
+        PyArray1::from_slice(py, &encoded.obs),
+        PyArray1::from_slice(py, &encoded.action_mask),
+        summary_json,
+    ))
 }
 
 #[inline]
@@ -776,6 +828,7 @@ fn check_c_2d<T: Element>(
 #[pymodule]
 fn _shottrick_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<ShotTrickVecEnv>()?;
+    m.add_function(wrap_pyfunction!(encode_public_state_json, m)?)?;
     m.add("OBS_DIM", OBS_DIM)?;
     m.add("NUM_ACTIONS", NUM_ACTIONS)?;
     m.add("OUTCOME_ONGOING", Outcome::Ongoing as u8)?;

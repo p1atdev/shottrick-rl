@@ -618,6 +618,72 @@ mod tests {
             assert_ne!(st2.offered_bottles[1], st2.offered_bottles[2]);
             assert_ne!(st2.offered_bottles[0], st2.offered_bottles[2]);
         }
+
+        // Verified: Astaquila is probabilistic by default (not guaranteed 1), so both 0 and >=1
+        // appearances occur across rolls/rerolls while `astaquila_abv` remains snapshotted.
+        let mut def_cfg = GameConfig::default();
+        assert!(!def_cfg.femme.astaquila_guaranteed_one);
+        def_cfg.match_rules.auto_skip_trivial_phases = false;
+        let mut seen_zero_asta = false;
+        let mut seen_some_asta = false;
+        for seed in 0..120u64 {
+            let mut st_a = reset(&def_cfg, seed);
+            st_a.phase = Phase::FemmeTrickDecision;
+            st_a.femme_intox = 42;
+            st_a.proposed_femme_tricks = FemmeTrickSet::EMPTY;
+            st_a.proposed_femme_tricks.insert(FemmeTrick::Astaquila);
+            step(&mut st_a, &def_cfg, Action::AcceptFemmeTrick).unwrap();
+            assert_eq!(st_a.astaquila_abv, 21);
+            if st_a.offered_bottles.contains(&BottleKind::Astaquila) {
+                seen_some_asta = true;
+            } else {
+                seen_zero_asta = true;
+            }
+        }
+        assert!(seen_zero_asta && seen_some_asta);
+
+        // Legacy toggle `astaquila_guaranteed_one = true` still guarantees at least 1 Astaquila.
+        let mut guar_asta_cfg = def_cfg.clone();
+        guar_asta_cfg.femme.astaquila_guaranteed_one = true;
+        for seed in 0..30u64 {
+            let mut st_ag = reset(&guar_asta_cfg, seed);
+            st_ag.phase = Phase::FemmeTrickDecision;
+            st_ag.femme_intox = 40;
+            st_ag.proposed_femme_tricks = FemmeTrickSet::EMPTY;
+            st_ag.proposed_femme_tricks.insert(FemmeTrick::Astaquila);
+            step(&mut st_ag, &guar_asta_cfg, Action::AcceptFemmeTrick).unwrap();
+            assert!(st_ag.offered_bottles.contains(&BottleKind::Astaquila));
+        }
+
+        // Verified: Armageddon (even combined with WaterChaser or HellSpirytus) samples Water &
+        // HellSpirytus probabilistically with replacement, producing both [Water; 3] and [HellSpirytus; 3].
+        for extra in [None, Some(FemmeTrick::WaterChaser), Some(FemmeTrick::HellSpirytus)] {
+            let mut seen_all_water = false;
+            let mut seen_all_spirytus = false;
+            for seed in 0..200u64 {
+                let mut st_arm = reset(&def_cfg, 1000 + seed);
+                st_arm.phase = Phase::FemmeTrickDecision;
+                st_arm.proposed_femme_tricks = FemmeTrickSet::EMPTY;
+                st_arm.proposed_femme_tricks.insert(FemmeTrick::Armageddon);
+                if let Some(ex) = extra {
+                    st_arm.proposed_femme_tricks.insert(ex);
+                }
+                step(&mut st_arm, &def_cfg, Action::AcceptFemmeTrick).unwrap();
+                for &b in &st_arm.offered_bottles {
+                    assert!(b == BottleKind::Water || b == BottleKind::HellSpirytus);
+                }
+                if st_arm.offered_bottles == [BottleKind::Water; 3] {
+                    seen_all_water = true;
+                }
+                if st_arm.offered_bottles == [BottleKind::HellSpirytus; 3] {
+                    seen_all_spirytus = true;
+                }
+            }
+            assert!(
+                seen_all_water && seen_all_spirytus,
+                "Armageddon (+ {extra:?}) must allow both 3x Water and 3x HellSpirytus"
+            );
+        }
     }
 
     #[test]

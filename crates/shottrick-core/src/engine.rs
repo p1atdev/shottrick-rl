@@ -1340,7 +1340,10 @@ fn sample_bottles(state: &mut GameState, cfg: &GameConfig) -> [BottleKind; NUM_G
         }
     }
 
-    if ft.contains(FemmeTrick::WaterChaser) && !ft.contains(FemmeTrick::SuddenDeath) {
+    if ft.contains(FemmeTrick::WaterChaser)
+        && !ft.contains(FemmeTrick::SuddenDeath)
+        && !ft.contains(FemmeTrick::Armageddon)
+    {
         if cfg.femme.chaser_guaranteed_one && g_len < NUM_GLASSES {
             guaranteed[g_len] = BottleKind::Water;
             g_len += 1;
@@ -1349,7 +1352,7 @@ fn sample_bottles(state: &mut GameState, cfg: &GameConfig) -> [BottleKind; NUM_G
         }
     }
 
-    if ft.contains(FemmeTrick::HellSpirytus) {
+    if ft.contains(FemmeTrick::HellSpirytus) && !ft.contains(FemmeTrick::Armageddon) {
         if cfg.femme.spirytus_guaranteed_one && g_len < NUM_GLASSES {
             guaranteed[g_len] = BottleKind::HellSpirytus;
             g_len += 1;

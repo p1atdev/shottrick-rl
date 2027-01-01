@@ -52,7 +52,7 @@ max_active_tricks = 1                 # 1 early game, 2 late game / 99 Showdowns
 ai_mode = "uniform_random"            # [Verified] "uniform_random" | "public_heuristic" | "omniscient"
 chaser_guaranteed_one = true          # [Verify]
 spirytus_guaranteed_one = true        # [Verify]
-astaquila_guaranteed_one = true       # [Verify]
+astaquila_guaranteed_one = false      # [Verified] Astaquila is added to the bottle pool probabilistically (not guaranteed 1)
 
 [economy]
 free_bottle_changes_per_match = 1     # [Verified] Free bottle rerolls (1-2 depending on pre-match buffs)

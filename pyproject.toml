@@ -19,7 +19,21 @@ gym = [
 ]
 train = [
     "gymnasium>=1.0",
-    "torch>=2.4",
+    "torch>=2.5",
+]
+export = [
+    "torch>=2.5",
+    "onnx>=1.17",
+    "onnxscript>=0.2",
+    "onnxruntime>=1.20",
+]
+vision = [
+    "opencv-python-headless>=4.10",
+    "onnxruntime>=1.20",
+    "rapidocr-onnxruntime>=1.4",
+    "pillow>=10.0",
+    "pyobjc-framework-Vision>=11.0; sys_platform == 'darwin'",
+    "pyobjc-framework-Quartz>=11.0; sys_platform == 'darwin'",
 ]
 dev = [
     "maturin>=1.7",

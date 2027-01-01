@@ -368,7 +368,9 @@ class OnnxCardDetector:
         import onnxruntime as ort
 
         if model_path is None:
-            model_path = Path(__file__).resolve().parent / "data" / "card_detector.onnx"
+            from assist_vision.hub import resolve_card_detector_onnx_path
+
+            model_path = resolve_card_detector_onnx_path()
         path = Path(model_path)
         if not path.is_file():
             raise FileNotFoundError(f"ONNX card detector not found: {path}")
@@ -413,9 +415,10 @@ class OnnxCardDetector:
         # Per-class brightness thresholds on the upper-left 65%x65% artwork patch so dark
         # cards (Check, Doping) still classify bright=True when enabled and bright cards
         # (HeavenHell, ResettingShot) classify bright=False when dimmed under Restriction.
-        self._bright_thresholds: dict[str, float] = _load_class_bright_thresholds(
-            path.parent / "card_templates.npz"
-        )
+        tpl_path = path.parent / "card_templates.npz"
+        if not tpl_path.is_file():
+            tpl_path = Path(__file__).resolve().parent / "data" / "card_templates.npz"
+        self._bright_thresholds: dict[str, float] = _load_class_bright_thresholds(tpl_path)
 
     def _decode_outputs(
         self,
@@ -565,8 +568,10 @@ def _load_class_bright_thresholds(template_path: Path) -> dict[str, float]:
     return out
 
 
-def default_card_detector_onnx_path() -> Path:
-    return Path(__file__).resolve().parent / "data" / "card_detector.onnx"
+def default_card_detector_onnx_path(*, download: bool = False) -> Path:
+    from assist_vision.hub import resolve_card_detector_onnx_path
+
+    return resolve_card_detector_onnx_path(download=download)
 
 
 def create_card_detector(
@@ -574,22 +579,29 @@ def create_card_detector(
     *,
     model_path: str | Path | None = None,
 ) -> CardMatcher | OnnxCardDetector:
-    """Create either `OnnxCardDetector` or legacy `CardMatcher`."""
+    """Create either `OnnxCardDetector` or legacy `CardMatcher`.
+
+    When `model_path` is omitted and no local `assist_vision/data/card_detector.onnx` exists,
+    automatically fetches the model from Hugging Face (`shottrick/card-detector`).
+    """
     if mode == "template":
         return CardMatcher()
-    onnx_path = Path(model_path) if model_path is not None else default_card_detector_onnx_path()
+    from assist_vision.hub import resolve_card_detector_onnx_path
+
     if mode == "onnx":
+        onnx_path = resolve_card_detector_onnx_path(model_path, download=True)
         return OnnxCardDetector(onnx_path)
     if mode == "auto":
-        if onnx_path.is_file():
-            try:
+        try:
+            onnx_path = resolve_card_detector_onnx_path(model_path, download=True)
+            if onnx_path.is_file():
                 return OnnxCardDetector(onnx_path)
-            except Exception as exc:
-                warnings.warn(
-                    f"Failed to load ONNX card detector ({onnx_path}); falling back to CardMatcher: {exc}",
-                    RuntimeWarning,
-                    stacklevel=2,
-                )
-                return CardMatcher()
+        except Exception as exc:
+            warnings.warn(
+                f"Failed to load/fetch ONNX card detector ({model_path or 'default'}); falling back to CardMatcher: {exc}",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+            return CardMatcher()
         return CardMatcher()
     raise ValueError(f"unknown card detector mode: {mode!r} (expected 'auto', 'onnx', or 'template')")

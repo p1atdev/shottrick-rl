@@ -1889,3 +1889,35 @@ def test_smash_glass_unbadged_animation_and_accidental_blessing_click() -> None:
     assert next_turn["turn"] == 5 and next_turn["phase"] == "TrickPhase"
     assert next_turn["active_hand"][TRICK_INDEX["Breakthrough"]] == 0
 
+
+def test_hf_card_detector_resolution_order_and_download_fallback(monkeypatch, tmp_path: Path) -> None:
+    from assist_vision import hub
+
+    # 1. Explicit model_path wins without touching local data or HF.
+    explicit = tmp_path / "custom.onnx"
+    assert hub.resolve_card_detector_onnx_path(explicit) == explicit
+
+    # 2. Env var SHOTTRICK_CARD_DETECTOR_PATH overrides local & HF.
+    env_model = tmp_path / "env.onnx"
+    monkeypatch.setenv("SHOTTRICK_CARD_DETECTOR_PATH", str(env_model))
+    assert hub.resolve_card_detector_onnx_path() == env_model
+    monkeypatch.delenv("SHOTTRICK_CARD_DETECTOR_PATH")
+
+    # 3. Existing local assist_vision/data/card_detector.onnx is preferred without HF calls.
+    local_fake = tmp_path / "local_card_detector.onnx"
+    local_fake.write_bytes(b"onnx")
+    monkeypatch.setattr(hub, "_local_card_detector_path", lambda: local_fake)
+    called: list[str] = []
+    monkeypatch.setattr(hub, "download_hf_file", lambda fn, **kw: called.append(fn) or (tmp_path / fn))
+    assert hub.resolve_card_detector_onnx_path() == local_fake
+    assert called == []
+
+    # 4. When local file is absent and download=True, fetches ONNX + sibling meta.json from HF.
+    missing = tmp_path / "missing.onnx"
+    monkeypatch.setattr(hub, "_local_card_detector_path", lambda: missing)
+    assert hub.resolve_card_detector_onnx_path(download=False) == missing
+    fetched = hub.resolve_card_detector_onnx_path(download=True, repo_id="shottrick/card-detector")
+    assert fetched == tmp_path / hub.CARD_DETECTOR_HF_FILENAME
+    assert called == [hub.CARD_DETECTOR_HF_FILENAME, hub.CARD_DETECTOR_META_HF_FILENAME]
+
+

@@ -28,6 +28,7 @@ export = [
     "onnxruntime>=1.20",
 ]
 vision = [
+    "huggingface-hub>=0.25",
     "opencv-python-headless>=4.10",
     "onnxruntime>=1.20",
     "rapidocr-onnxruntime>=1.4",

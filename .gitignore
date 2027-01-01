@@ -11,5 +11,7 @@ build/
 runs/
 exp/
 checkpoints/
+assist_vision/data/card_detector.onnx
+assist_vision/data/card_detector.meta.json
 .DS_Store
 AGENTS.local.md

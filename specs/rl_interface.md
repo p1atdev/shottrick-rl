@@ -81,7 +81,7 @@ pub enum Phase {
 | `30..=32` | `SmashGlass(0..2)` | `SmashGlass` | 常時合法 |
 | `33..=42` | `DiscardTrick(0..9)` | `DiscardExcess` | `active_hand[t] > 0` |
 | `43` | `DiscardDevilLiver` | `DiscardExcess` | `total_livers > 0`（破棄順は `(reduce * turns_left, turns_left, reduce)` 昇順で一意に決定 — L3対策） |
-| `44` | `DiscardBadBuzz` | `DiscardExcess` | `total_bad_buzz > 0` かつ (`can_discard_bad_buzz || (total_active_hand == 0 && total_livers == 0)`) **(C6デッドロック防止フォールバック)** |
+| `44` | `DiscardBadBuzz` | `DiscardExcess` | `total_bad_buzz > 0` かつ (`can_discard_bad_buzz || (total_active_hand == 0 && total_livers == 0)`)（既定 `can_discard_bad_buzz = true`、破棄順は永続 `[0]` → 残2T `[2]` → 残1T `[1]`、`+20 × coin_mult` コイン、false 時も C6 デッドロック防止フォールバック維持） |
 | `45` | `NextRound` | `RoundTransition` | 常時合法（次ラウンドへ進む） |
 | `46` | `Skip5Rounds` | `RoundTransition` | `coins >= skip_5_cost` かつ `round + 1 < total_rounds` |
 | `47` | `Skip10Rounds` | `RoundTransition` | `coins >= skip_10_cost` かつ `round + 5 < total_rounds` |

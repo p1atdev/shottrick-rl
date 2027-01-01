@@ -285,8 +285,9 @@ class SafeGreedyPolicy:
             if best_g is not None:
                 candidate = ACT_SMASH_BASE + best_g
         elif phase == 6:  # DiscardExcess
-            # Discard all cards SafeGreedy never plays first so its hand never clogs!
+            # Discard Bad Buzz first, then cards SafeGreedy never plays so its hand never clogs!
             discard_order = (
+                ACT_DISCARD_BASE + 11, # BadBuzz
                 ACT_DISCARD_BASE + 9,  # ResettingShot
                 ACT_DISCARD_BASE + 1,  # TwoHand
                 ACT_DISCARD_BASE + 6,  # Doping
@@ -298,7 +299,6 @@ class SafeGreedyPolicy:
                 ACT_DISCARD_BASE + 2,  # CoolOff
                 ACT_DISCARD_BASE + 0,  # Check
                 ACT_DISCARD_BASE + 10, # DevilLiver
-                ACT_DISCARD_BASE + 11, # BadBuzz
             )
             for aid in discard_order:
                 if m[aid]:
@@ -603,6 +603,7 @@ class ComboHeuristicPolicy:
 
         elif phase == 6:  # DiscardExcess
             discard_order = (
+                ACT_DISCARD_BASE + 11, # BadBuzz
                 ACT_DISCARD_BASE + 9,  # ResettingShot
                 ACT_DISCARD_BASE + 1,  # TwoHand
                 ACT_DISCARD_BASE + 6,  # Doping
@@ -614,7 +615,6 @@ class ComboHeuristicPolicy:
                 ACT_DISCARD_BASE + 3,  # Blessing
                 ACT_DISCARD_BASE + 0,  # Check
                 ACT_DISCARD_BASE + 10, # DevilLiver
-                ACT_DISCARD_BASE + 11, # BadBuzz
             )
             for aid in discard_order:
                 if m[aid]:

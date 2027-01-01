@@ -707,13 +707,13 @@ fn apply_action_inner(
             finish_discard_step(state, cfg);
         }
         Action::DiscardBadBuzz => {
-            // Prefer discarding shortest-duration Bad Buzz (1 turn -> 2 turns -> permanent).
-            if state.bad_buzz_by_turn[1] > 0 {
-                state.bad_buzz_by_turn[1] -= 1;
+            // Prefer discarding longest-duration (most harmful) Bad Buzz: permanent -> 2 turns -> 1 turn.
+            if state.bad_buzz_by_turn[0] > 0 {
+                state.bad_buzz_by_turn[0] -= 1;
             } else if state.bad_buzz_by_turn[2] > 0 {
                 state.bad_buzz_by_turn[2] -= 1;
-            } else if state.bad_buzz_by_turn[0] > 0 {
-                state.bad_buzz_by_turn[0] -= 1;
+            } else if state.bad_buzz_by_turn[1] > 0 {
+                state.bad_buzz_by_turn[1] -= 1;
             }
             add_coins(
                 state,

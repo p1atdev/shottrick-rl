@@ -267,21 +267,103 @@ mod tests {
     }
 
     #[test]
-    fn c6_bad_buzz_discard_fallback_prevents_deadlock() {
+    fn c6_bad_buzz_discard_default_priority_and_legacy_fallback() {
+        // Default: Bad Buzz & Devil's Liver can both be discarded freely during DiscardExcess
+        // alongside active cards, awarding +20 coins and removing longest-duration Bad Buzz first.
         let mut cfg = GameConfig::default();
-        cfg.match_rules.can_discard_bad_buzz = false;
+        assert!(cfg.match_rules.can_discard_bad_buzz);
+        cfg.match_rules.auto_skip_trivial_phases = false;
         cfg.match_rules.max_hand_size = 2;
 
         let mut st = reset(&cfg, 1);
         st.phase = Phase::DiscardExcess;
+        st.coins = 100;
         st.active_hand = [0; NUM_TRICKS];
+        st.active_hand[TrickKind::Check.index()] = 1;
         st.livers_by_turn_lv = [[0; 4]; 2];
-        st.bad_buzz_by_turn = [3, 0, 0];
+        st.livers_by_turn_lv[0][0] = 1;
+        st.bad_buzz_by_turn = [1, 1, 1]; // 1 permanent, 1 (1T), 1 (2T) => total hand = 5
 
         let mask = action_mask(&st, &cfg);
+        assert!(mask[Action::DiscardTrick(TrickKind::Check).to_id()]);
+        assert!(mask[Action::DiscardDevilLiver.to_id()]);
         assert!(mask[Action::DiscardBadBuzz.to_id()]);
-        step(&mut st, &cfg, Action::DiscardBadBuzz).unwrap();
-        assert_eq!(st.total_bad_buzz(), 2);
+
+        // 1st discard removes permanent ([0]) and grants +20 coins
+        let r1 = step(&mut st, &cfg, Action::DiscardBadBuzz).unwrap();
+        assert_eq!(st.bad_buzz_by_turn, [0, 1, 1]);
+        assert_eq!(r1.coin_delta, cfg.economy.discard_coin_reward);
+        assert_eq!(st.coins, 120);
+        // 2nd discard removes 2-turn ([2]) and grants +20 coins
+        let r2 = step(&mut st, &cfg, Action::DiscardBadBuzz).unwrap();
+        assert_eq!(st.bad_buzz_by_turn, [0, 1, 0]);
+        assert_eq!(r2.coin_delta, cfg.economy.discard_coin_reward);
+        // 3rd discard removes 1-turn ([1]) -> hand size reaches 2 -> exits DiscardExcess
+        let r3 = step(&mut st, &cfg, Action::DiscardBadBuzz).unwrap();
+        assert_eq!(st.bad_buzz_by_turn, [0, 0, 0]);
+        assert_eq!(r3.coin_delta, cfg.economy.discard_coin_reward);
+        assert_ne!(st.phase, Phase::DiscardExcess);
+
+        // Legacy toggle `can_discard_bad_buzz = false`: masked when active cards OR Devil's Liver exist,
+        // but fallback still allows discarding when only Bad Buzz remains (prevents deadlock).
+        cfg.match_rules.can_discard_bad_buzz = false;
+        let mut st_leg = reset(&cfg, 2);
+        st_leg.phase = Phase::DiscardExcess;
+        st_leg.active_hand = [0; NUM_TRICKS];
+        st_leg.active_hand[TrickKind::Check.index()] = 1;
+        st_leg.livers_by_turn_lv = [[0; 4]; 2];
+        st_leg.bad_buzz_by_turn = [2, 0, 0];
+        assert!(!action_mask(&st_leg, &cfg)[Action::DiscardBadBuzz.to_id()]);
+
+        st_leg.active_hand[TrickKind::Check.index()] = 0;
+        st_leg.livers_by_turn_lv[0][0] = 1;
+        assert!(!action_mask(&st_leg, &cfg)[Action::DiscardBadBuzz.to_id()]);
+
+        st_leg.livers_by_turn_lv[0][0] = 0;
+        st_leg.bad_buzz_by_turn = [3, 0, 0];
+        assert!(action_mask(&st_leg, &cfg)[Action::DiscardBadBuzz.to_id()]);
+        step(&mut st_leg, &cfg, Action::DiscardBadBuzz).unwrap();
+        assert_eq!(st_leg.total_bad_buzz(), 2);
+
+        // Double/Triple coin_mult (+40/+60) & max_coins clamp on DiscardBadBuzz
+        let mut cfg_mult = GameConfig::default();
+        cfg_mult.match_rules.auto_skip_trivial_phases = false;
+        cfg_mult.match_rules.max_hand_size = 2;
+        let mut st_m = reset(&cfg_mult, 3);
+        st_m.phase = Phase::DiscardExcess;
+        st_m.coins = cfg_mult.match_rules.max_coins - 50;
+        st_m.active_femme_tricks.insert(FemmeTrick::Double); // 2 * 20 = +40
+        st_m.active_hand = [0; NUM_TRICKS];
+        st_m.active_hand[TrickKind::Check.index()] = 1;
+        st_m.bad_buzz_by_turn = [2, 0, 1]; // total = 4
+        let rm1 = step(&mut st_m, &cfg_mult, Action::DiscardBadBuzz).unwrap();
+        assert_eq!(rm1.coin_delta, 40);
+        assert_eq!(st_m.coins, cfg_mult.match_rules.max_coins - 10);
+        let rm2 = step(&mut st_m, &cfg_mult, Action::DiscardBadBuzz).unwrap();
+        assert_eq!(rm2.coin_delta, 10); // clamped at max_coins
+        assert_eq!(st_m.coins, cfg_mult.match_rules.max_coins);
+
+        // auto_skip_trivial_phases = true: pauses when both Check & BadBuzz are discardable,
+        // then auto-skips the remaining single-choice Check discard (coin_delta == 40).
+        let mut cfg_auto = GameConfig::default();
+        cfg_auto.match_rules.auto_skip_trivial_phases = true;
+        cfg_auto.match_rules.max_hand_size = 2;
+        cfg_auto.femme.tricks_enabled = false;
+        let mut st_a = reset(&cfg_auto, 4);
+        st_a.phase = Phase::DiscardExcess;
+        st_a.coins = 100;
+        st_a.active_hand = [0; NUM_TRICKS];
+        st_a.active_hand[TrickKind::Check.index()] = 3;
+        st_a.livers_by_turn_lv = [[0; 4]; 2];
+        st_a.bad_buzz_by_turn = [0, 0, 1]; // total = 4 -> need 2 discards
+        let m_a = action_mask(&st_a, &cfg_auto);
+        assert!(m_a[Action::DiscardTrick(TrickKind::Check).to_id()]);
+        assert!(m_a[Action::DiscardBadBuzz.to_id()]);
+        let ra = step(&mut st_a, &cfg_auto, Action::DiscardBadBuzz).unwrap();
+        assert_eq!(st_a.total_bad_buzz(), 0);
+        assert_eq!(st_a.active_hand[TrickKind::Check.index()], 2);
+        assert_eq!(ra.coin_delta, 40);
+        assert_ne!(st_a.phase, Phase::DiscardExcess);
     }
 
     #[test]

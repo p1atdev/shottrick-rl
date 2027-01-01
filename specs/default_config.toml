@@ -29,7 +29,7 @@ clamp_intox_zero = true               # [Verified]
 clamp_liver_drink_zero = true         # [Verified] Positive drink reduced by Liver clamps at 0
 cap_abv_after_rule_mult = true        # [Verified] 99 hard cap applies even after Double/Triple
 rule_mult_only_initial_glasses = true # [Verified] Double/Triple apply only to initially poured glasses, not Heaven & Hell replacements
-can_discard_bad_buzz = false          # [Verified] Fallback always allows if no other cards exist
+can_discard_bad_buzz = true           # [Verified] Bad Buzz can be discarded during DiscardExcess (+20 coins)
 water_blessable = true                # [Verified] Demon's Blessing applies to Water(-3) (e.g. -3*4 = -12)
 blessing_reveals_glass = true         # [Verified] Blessing an unrevealed glass reveals its drink & multiplied ABV
 two_hand_halve_round_up = false       # [Verify] false = floor, true = ceil

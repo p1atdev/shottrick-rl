@@ -12,3 +12,4 @@ runs/
 exp/
 checkpoints/
 .DS_Store
+AGENTS.local.md

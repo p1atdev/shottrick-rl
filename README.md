@@ -23,8 +23,7 @@ shottrick-rl/
 ├── python/shottrick/      # Distributable Python package (`ShotTrickVecEnv`, `ShotTrickEnv`)
 ├── specs/                 # Rules spec, RL MDP spec, externalized `default_config.toml`
 ├── training/              # Shared baselines, eval harness, Maskable PPO, replay viewers
-├── tests/                 # Python integration, baseline, PPO, and replay tests
-└── exp/                   # Local untracked experiments (`exp/{0000}_{name}/`, gitignored)
+└── tests/                 # Python integration, baseline, PPO, and replay tests
 ```
 
 ## Quick Start
@@ -87,16 +86,15 @@ cargo run --release --bin shottrick-vec-bench -- 512 10000 stage3_full_battle
 .venv/bin/python -m training.eval_harness --episodes 1000
 
 # Train Action-Masked PPO (`--arch-type mlp|deepsets`, optional `--amp-dtype auto --compile`)
-.venv/bin/python -m training.ppo --preset stage3_full_battle --arch-type deepsets --save-dir exp/0000_demo
+.venv/bin/python -m training.ppo --preset stage3_full_battle --arch-type deepsets --save-dir runs/demo
 
 # Run 3-stage curriculum training
-.venv/bin/python -m training.train_curriculum --save-root exp/0000_curriculum
+.venv/bin/python -m training.train_curriculum --save-root runs/curriculum
 
 # Terminal replay / strategy analysis & interactive HTML replay export
 .venv/bin/python -m training.replay --policy <checkpoint.pt> --preset stage3_full_battle
-.venv/bin/python -m training.html_replay --policy <checkpoint.pt> --preset stage3_full_battle --find-win --out exp/0000_demo/replay.html
+.venv/bin/python -m training.html_replay --policy <checkpoint.pt> --preset stage3_full_battle --find-win --out runs/demo/replay.html
 ```
 
-## Experiments & Configuration
-- **Experiments (`exp/`)**: Place experiment-specific scripts, custom model prototypes (plugging in via `training.ppo.register_model`), artifacts, and result reports (`README.md`) under `exp/{0000}_{name}/`. The `exp/` directory is gitignored.
-- **Rules Configuration**: All rule constants and curriculum/difficulty presets live in [specs/default_config.toml](specs/default_config.toml) and are documented in [specs/rules.md](specs/rules.md) and [specs/rl_interface.md](specs/rl_interface.md).
+## Configuration
+All rule constants and curriculum/difficulty presets live in [specs/default_config.toml](specs/default_config.toml) and are documented in [specs/rules.md](specs/rules.md) and [specs/rl_interface.md](specs/rl_interface.md).
